@@ -333,10 +333,10 @@ test.describe('What the dashboard lists', () => {
 			await expect(demos.getByRole('link', { name: /Only Uploaded/ })).toContainText(
 				'You uploaded v2'
 			);
+			// Comments can't be resolved any more, so one that once was is news like any other
 			await expect(demos.getByRole('link', { name: /Settled Comment/ })).toContainText(
-				'You uploaded v2'
+				'“Old news”'
 			);
-			await expect(demos).not.toContainText('Old news');
 			await expect(demos.getByRole('link', { name: /Only Uploaded/ })).toHaveAttribute(
 				'href',
 				`/bands/${band!.id}/demos/${uploaded.track.id}`

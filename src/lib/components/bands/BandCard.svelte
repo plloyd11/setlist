@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { badgeText, notifications } from '#lib/stores/notifications.svelte.js';
 	import BandLogo from './BandLogo.svelte';
 
 	interface BandData {
@@ -15,6 +16,7 @@
 
 	let memberLabel = $derived(band.member_count === 1 ? '1 member' : `${band.member_count} members`);
 	let songLabel = $derived(band.song_count === 1 ? '1 song' : `${band.song_count} songs`);
+	let unread = $derived(notifications.byBand[band.id] ?? 0);
 </script>
 
 <a
@@ -56,6 +58,14 @@
 		>
 			{band.name}
 		</h2>
+		{#if unread > 0}
+			<span
+				class="flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-500 px-2 text-xs leading-none font-bold text-white"
+			>
+				{badgeText(unread)}
+				<span class="font-medium">new</span>
+			</span>
+		{/if}
 	</div>
 
 	<!-- Stats -->

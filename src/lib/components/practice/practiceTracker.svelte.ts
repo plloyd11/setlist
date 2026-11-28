@@ -370,7 +370,11 @@ export class PracticeTracker {
  */
 export function amendJournal(
 	userId: string,
-	edit: { changed: { id: string; seconds: number }[]; removed: string[] }
+	edit: {
+		changed: { id: string; seconds: number }[];
+		removed: string[];
+		renamed?: { id: string; label: string; kind: PracticeItemRef['kind']; refId: string | null }[];
+	}
 ) {
 	if (!browser) return;
 	try {
@@ -383,6 +387,12 @@ export function amendJournal(
 			for (const [itemKey, item] of Object.entries(session.items)) {
 				const change = edit.changed.find((changed) => changed.id === item.id);
 				if (change) item.practice_seconds = change.seconds;
+				const rename = edit.renamed?.find((renamed) => renamed.id === item.id);
+				if (rename) {
+					item.label = rename.label;
+					item.kind = rename.kind;
+					item.ref_id = rename.refId;
+				}
 				if (edit.removed.includes(item.id)) delete session.items[itemKey];
 			}
 		}

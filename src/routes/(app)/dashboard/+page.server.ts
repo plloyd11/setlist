@@ -73,14 +73,12 @@ export const load: PageServerLoad = async ({
 				.select('id, band_id, title, track_versions(version_number, uploaded_by, created_at)')
 				.order('updated_at', { ascending: false })
 				.limit(MAX_DEMOS * 2),
-			// Comments don't touch a track's updated_at, so they need their own look.
-			// Resolved ones are settled, so they aren't news.
+			// Comments don't touch a track's updated_at, so they need their own look
 			supabase
 				.from('track_comments')
 				.select(
 					'id, body, timestamp_seconds, author_id, created_at, track_versions!inner(version_number, tracks!inner(id, band_id, title))'
 				)
-				.is('resolved_at', null)
 				.order('created_at', { ascending: false })
 				.limit(MAX_DEMOS * 2)
 		]);

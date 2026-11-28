@@ -3,6 +3,9 @@ import type { PageServerLoad, Actions } from './$types';
 import { processTrackUpload } from '#lib/server/tracks.js';
 
 const SIGNED_URL_TTL = 21600; // 6h — outlives any realistic listening session
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** As many as the column takes */
+const MAX_MENTIONS = 20;
 
 export const load: PageServerLoad = async ({
 	params,
@@ -27,7 +30,7 @@ export const load: PageServerLoad = async ({
 
 	const { data: versionsRaw, error: versionsError } = await supabase
 		.from('track_versions')
-		.select('*')
+		.select('*, track_comments(count)')
 		.eq('track_id', track.id)
 		.order('version_number', { ascending: false });
 
@@ -35,7 +38,12 @@ export const load: PageServerLoad = async ({
 		throw error(500, 'Could not load demo versions. Please try again.');
 	}
 
-	const versions = versionsRaw ?? [];
+	// The count rides in on an embed, and comes off again before the rows go to the page
+	const commentCounts: Record<string, number> = {};
+	const versions = (versionsRaw ?? []).map(({ track_comments: counted, ...version }) => {
+		commentCounts[version.id] = (counted as { count: number }[] | null)?.[0]?.count ?? 0;
+		return version;
+	});
 	if (versions.length === 0) {
 		throw error(404, 'Demo has no versions');
 	}
@@ -43,14 +51,17 @@ export const load: PageServerLoad = async ({
 	const requested = Number(url.searchParams.get('version'));
 	const selectedVersion = versions.find((v) => v.version_number === requested) ?? versions[0];
 
-	const [{ data: signed }, { data: commentsRaw, error: commentsError }] = await Promise.all([
-		supabase.storage.from('tracks').createSignedUrl(selectedVersion.storage_path, SIGNED_URL_TTL),
-		supabase
-			.from('track_comments')
-			.select('*')
-			.eq('version_id', selectedVersion.id)
-			.order('created_at')
-	]);
+	const [{ data: signed }, { data: commentsRaw, error: commentsError }, { data: memberRows }] =
+		await Promise.all([
+			supabase.storage.from('tracks').createSignedUrl(selectedVersion.storage_path, SIGNED_URL_TTL),
+			supabase
+				.from('track_comments')
+				.select('*')
+				.eq('version_id', selectedVersion.id)
+				.order('created_at'),
+			// Who can be tagged in a comment: the band, which RLS already limits this to
+			supabase.from('band_members').select('user_id').eq('band_id', params.id)
+		]);
 
 	// A failed query must not masquerade as "No feedback yet" — the band's
 	// comments would silently appear deleted
@@ -60,13 +71,26 @@ export const load: PageServerLoad = async ({
 
 	const comments = commentsRaw ?? [];
 
+	// Reactions ride beside the comments. If they can't be read the comments still show.
+	const { data: reactions } = comments.length
+		? await supabase
+				.from('track_comment_reactions')
+				.select('comment_id, user_id, emoji')
+				.in(
+					'comment_id',
+					comments.map((c) => c.id)
+				)
+				.order('created_at')
+		: { data: [] };
+
 	// Profiles can't be embedded (FKs point at auth.users) — two-step fetch
 	const userIds = [
 		...new Set(
 			[
 				track.created_by,
 				...versions.map((v) => v.uploaded_by),
-				...comments.flatMap((c) => [c.author_id, c.resolved_by])
+				...comments.map((c) => c.author_id),
+				...(memberRows ?? []).map((m) => m.user_id)
 			].filter((id): id is string => !!id)
 		)
 	];
@@ -82,9 +106,13 @@ export const load: PageServerLoad = async ({
 			v.id === selectedVersion.id ? v : { ...v, waveform_peaks: null }
 		),
 		selectedVersion,
+		// Comments belong to a version, so the list of versions says where the talk is
+		commentCounts,
 		signedUrl: signed?.signedUrl ?? null,
 		comments,
+		reactions: (reactions ?? []) as { comment_id: string; user_id: string; emoji: string }[],
 		profiles: Object.fromEntries((profiles ?? []).map((p) => [p.id, p])),
+		memberIds: (memberRows ?? []).map((m) => m.user_id as string),
 		currentUserId: session.user.id
 	};
 };
@@ -150,6 +178,15 @@ export const actions: Actions = {
 		const versionId = formData.get('version_id') as string;
 		const parentId = ((formData.get('parent_id') as string) || null) as string | null;
 		const timestampRaw = (formData.get('timestamp_seconds') as string) || null;
+		// Who the comment tags. Only band members count: the notification trigger drops
+		// anyone else, so there's nothing to check here beyond the shape.
+		const mentions = [
+			...new Set(
+				formData
+					.getAll('mentions')
+					.filter((id): id is string => typeof id === 'string' && UUID_RE.test(id))
+			)
+		].slice(0, MAX_MENTIONS);
 
 		if (!body) {
 			return fail(400, { error: 'Comment cannot be empty' });
@@ -205,7 +242,9 @@ export const actions: Actions = {
 			parent_id: parentId,
 			author_id: session.user.id,
 			body,
-			timestamp_seconds: timestamp
+			timestamp_seconds: timestamp,
+			// Left out when nobody's tagged, so a plain comment never depends on the column
+			...(mentions.length > 0 ? { mentions } : {})
 		});
 
 		if (insertError) {
@@ -213,56 +252,6 @@ export const actions: Actions = {
 		}
 
 		return { commented: true };
-	},
-
-	resolveComment: async ({ request, locals: { supabase, safeGetSession } }) => {
-		const { session } = await safeGetSession();
-		if (!session) {
-			return fail(401, { error: 'Not authenticated' });
-		}
-
-		const formData = await request.formData();
-		const commentId = formData.get('comment_id') as string;
-		if (!commentId) {
-			return fail(400, { error: 'Comment ID is required' });
-		}
-
-		const { data: updatedRows, error: updateError } = await supabase
-			.from('track_comments')
-			.update({ resolved_at: new Date().toISOString(), resolved_by: session.user.id })
-			.eq('id', commentId)
-			.select('id');
-
-		if (updateError || !updatedRows?.length) {
-			return fail(updateError ? 500 : 404, { error: 'Failed to resolve comment' });
-		}
-
-		return { resolved: true };
-	},
-
-	unresolveComment: async ({ request, locals: { supabase, safeGetSession } }) => {
-		const { session } = await safeGetSession();
-		if (!session) {
-			return fail(401, { error: 'Not authenticated' });
-		}
-
-		const formData = await request.formData();
-		const commentId = formData.get('comment_id') as string;
-		if (!commentId) {
-			return fail(400, { error: 'Comment ID is required' });
-		}
-
-		const { data: updatedRows, error: updateError } = await supabase
-			.from('track_comments')
-			.update({ resolved_at: null, resolved_by: null })
-			.eq('id', commentId)
-			.select('id');
-
-		if (updateError || !updatedRows?.length) {
-			return fail(updateError ? 500 : 404, { error: 'Failed to reopen comment' });
-		}
-
-		return { unresolved: true };
 	},
 
 	deleteComment: async ({ request, locals: { supabase, safeGetSession } }) => {

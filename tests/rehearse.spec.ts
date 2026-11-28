@@ -29,13 +29,14 @@ test.describe('Song audio management (REHEARSE-01)', () => {
 			await expect(page.getByText('Rehearsal audio')).toBeVisible();
 			await expect(page.getByText('No audio yet')).toBeVisible();
 
-			// Upload with a label — decode + storage upload + metadata save
+			// Upload with a label — decode + storage upload + metadata save.
+			// The flyout also has the charts file input — scope to the audio one.
+			// The label field belongs to the chosen file, so it shows once one is picked.
+			await page.locator('input[type="file"][accept*="audio"]').setInputFiles(FIXTURE);
 			await page
 				.getByPlaceholder(/e\.g\. "No guitar"/)
 				.first()
 				.fill('No guitar');
-			// The flyout also has the charts file input — scope to the audio one
-			await page.locator('input[type="file"][accept*="audio"]').setInputFiles(FIXTURE);
 			await page.getByRole('button', { name: 'Upload audio' }).click();
 			await expect(page.getByText('No guitar')).toBeVisible({ timeout: 15_000 });
 			await expect(page.getByText('No audio yet')).not.toBeVisible();

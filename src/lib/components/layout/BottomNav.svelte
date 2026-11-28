@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { badgeText, notifications } from '#lib/stores/notifications.svelte.js';
 
 	const navItems = [
 		{
@@ -62,17 +63,26 @@
 				? 'font-bold text-surface-950 dark:text-surface-50'
 				: 'font-medium text-surface-500 dark:text-surface-300'}"
 		>
-			<svg
-				xmlns="http://www.w3.org/2000/svg"
-				width="20"
-				height="20"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"><path d={item.icon}></path></svg
-			>
+			<span class="relative">
+				<svg
+					xmlns="http://www.w3.org/2000/svg"
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"><path d={item.icon}></path></svg
+				>
+				{#if item.href === '/bands' && notifications.total > 0}
+					<span
+						class="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-500 px-1 text-[0.625rem] leading-none font-bold text-white"
+					>
+						{badgeText(notifications.total)}<span class="sr-only"> unread</span>
+					</span>
+				{/if}
+			</span>
 
 			{item.label}
 		</a>

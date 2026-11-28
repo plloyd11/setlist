@@ -10,6 +10,7 @@
 		type SidebarMode
 	} from '#lib/stores/sidebar.svelte.js';
 	import { startTour } from '#lib/stores/tour.svelte.js';
+	import { badgeText, notifications } from '#lib/stores/notifications.svelte.js';
 
 	interface Props {
 		user: { email?: string; user_metadata?: { full_name?: string; avatar_url?: string } } | null;
@@ -223,7 +224,7 @@ right when hover-expanded. In pinned-expanded mode the spacer widens so content 
 						? 'bg-surface-200/70 font-semibold text-surface-950 dark:bg-surface-800 dark:text-surface-50'
 						: 'font-medium text-surface-600 hover:bg-surface-100 dark:text-surface-300 dark:hover:bg-surface-800'}"
 				>
-					<span class="flex h-10 w-10 shrink-0 items-center justify-center">
+					<span class="relative flex h-10 w-10 shrink-0 items-center justify-center">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
 							width="20"
@@ -235,6 +236,15 @@ right when hover-expanded. In pinned-expanded mode the spacer widens so content 
 							stroke-linecap="round"
 							stroke-linejoin="round"><path d={item.icon}></path></svg
 						>
+						<!-- Notifications come from bands, so that's where the rail says they're waiting -->
+						{#if item.href === '/bands' && notifications.total > 0}
+							<span
+								data-testid="nav-unread"
+								class="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-500 px-1 text-[0.625rem] leading-none font-bold text-white"
+							>
+								{badgeText(notifications.total)}<span class="sr-only"> unread</span>
+							</span>
+						{/if}
 					</span>
 					<span class="nav-label whitespace-nowrap">{item.label}</span>
 				</a>

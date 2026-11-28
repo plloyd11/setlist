@@ -11,7 +11,6 @@
 		id: string;
 		time: number;
 		label: string;
-		resolved: boolean;
 		/** The marker the playhead is currently inside — lit as a live signal */
 		active?: boolean;
 	}
@@ -26,6 +25,8 @@
 		transport = true,
 		readout = true,
 		tall = false,
+		bare = false,
+		height,
 		lane,
 		ontimeupdate,
 		onmarkerclick,
@@ -54,6 +55,10 @@
 		/** A taller waveform that zooms, for placing loop points and section edges by
 		 * eye. Not on phones. */
 		tall?: boolean;
+		/** No frame of its own, for a caller that sets the waveform into its own panel */
+		bare?: boolean;
+		/** The waveform's height in px, where the usual 80 isn't the right size. `tall` wins. */
+		height?: number;
 		/** Drawn above the waveform at the same width, so it shares its timeline */
 		lane?: Snippet;
 		ontimeupdate?: (time: number) => void;
@@ -124,7 +129,9 @@
 		const phone = window.matchMedia('(max-width: 767px)').matches;
 		// A page with its own transport is short of room on a phone
 		if (phone) return transport ? 80 : 56;
-		return tall ? Math.max(160, Math.min(360, Math.round(window.innerHeight * 0.4))) : 80;
+		return tall
+			? Math.max(160, Math.min(360, Math.round(window.innerHeight * 0.4)))
+			: (height ?? 80);
 	}
 
 	// The height can change under a live player: wavesurfer redraws in place, and
@@ -504,9 +511,11 @@
 </script>
 
 <div
-	class="rounded-xl border border-surface-200 bg-surface-50 dark:border-surface-800 dark:bg-surface-900 {transport
-		? 'p-4'
-		: 'p-2 md:p-4'}"
+	class={bare
+		? ''
+		: `rounded-xl border border-surface-200 bg-surface-50 dark:border-surface-800 dark:bg-surface-900 ${
+				transport ? 'p-4' : 'p-2 md:p-4'
+			}`}
 >
 	{#if lane}
 		<div class="lane-clip">
@@ -535,9 +544,12 @@
 				Math.round(totalDuration)
 			)}"
 			onkeydown={handleSeekKeydown}
-			class="focus-live waveform-region-host rounded {transport
-				? 'min-h-[80px]'
-				: 'min-h-14 md:min-h-[80px]'} {loopEnabled ? 'loop-active' : ''}"
+			style={height ? `--wave-h: ${height}px` : undefined}
+			class="focus-live waveform-region-host rounded {height
+				? 'min-h-14 md:min-h-(--wave-h)'
+				: transport
+					? 'min-h-[80px]'
+					: 'min-h-14 md:min-h-[80px]'} {loopEnabled ? 'loop-active' : ''}"
 		></div>
 
 		{#if totalDuration > 0}
@@ -545,8 +557,7 @@
 				<!-- 44px hit area around a 10px dot — the dot is the lamp, the button is the target -->
 				<button
 					type="button"
-					class="focus-live group absolute -bottom-5 z-10 flex h-11 w-11 -translate-x-1/2 items-center justify-center
-						{marker.resolved ? 'opacity-40' : ''}"
+					class="focus-live group absolute -bottom-5 z-10 flex h-11 w-11 -translate-x-1/2 items-center justify-center"
 					style="left: {Math.min((marker.time / totalDuration) * 100, 100)}%"
 					title="{formatDuration(Math.round(marker.time))}: {marker.label}"
 					aria-label="Comment at {formatDuration(Math.round(marker.time))}: {marker.label}"
@@ -557,7 +568,7 @@
 				>
 					<span
 						class="block h-2.5 w-2.5 rounded-full ring-2 ring-surface-50 transition-transform group-hover:scale-125 motion-reduce:transition-none dark:ring-surface-900
-							{marker.active && !marker.resolved
+							{marker.active
 							? 'scale-125 bg-neon-600 shadow-glow-neon dark:bg-neon-400'
 							: 'bg-accent-500 dark:bg-accent-400'}"
 					></span>

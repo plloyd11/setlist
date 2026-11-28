@@ -16,6 +16,8 @@
 		description: string | null;
 		updated_at: string;
 		versionCount: number;
+		/** Across every version. Optional, so a list that doesn't count them shows none. */
+		commentCount?: number;
 		latestVersion: {
 			version_number: number;
 			duration_seconds: number | null;
@@ -119,6 +121,24 @@
 			</span>
 		</div>
 		<div class="flex items-center gap-2 text-xs text-surface-500 dark:text-surface-300">
+			{#if track.commentCount}
+				<span
+					class="inline-flex items-center gap-1 font-medium text-surface-700 dark:text-surface-200"
+				>
+					<svg viewBox="0 0 16 16" class="h-3.5 w-3.5" fill="none" aria-hidden="true">
+						<path
+							d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8l-3 2.5v-2.5h-.5a2 2 0 0 1-2-2v-4Z"
+							stroke="currentColor"
+							stroke-width="1.3"
+							stroke-linejoin="round"
+						/>
+					</svg>
+					{track.commentCount}<span class="sr-only">
+						{track.commentCount === 1 ? 'comment' : 'comments'}</span
+					>
+				</span>
+				<span aria-hidden="true">&middot;</span>
+			{/if}
 			{#if track.latestVersion?.duration_seconds}
 				<span>{formatDuration(Math.round(track.latestVersion.duration_seconds))}</span>
 				<span aria-hidden="true">&middot;</span>

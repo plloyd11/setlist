@@ -174,8 +174,34 @@ export interface TrackComment {
 	author_id: string | null;
 	body: string;
 	timestamp_seconds: number | null;
+	/** Left from when comments could be resolved. Nothing reads or writes them now. */
 	resolved_at: string | null;
 	resolved_by: string | null;
+	created_at: string;
+	/** Bandmates tagged in the body. Set when the comment is posted, never after. */
+	mentions: string[];
+}
+
+/** One person's one emoji on one comment */
+export interface TrackCommentReaction {
+	comment_id: string;
+	user_id: string;
+	emoji: string;
+	created_at: string;
+}
+
+export type NotificationKind = 'comment' | 'reply' | 'mention';
+
+/** One per recipient per comment, written by the `track_comments_notify` trigger */
+export interface Notification {
+	id: string;
+	user_id: string;
+	actor_id: string | null;
+	band_id: string;
+	track_id: string;
+	comment_id: string;
+	kind: NotificationKind;
+	read_at: string | null;
 	created_at: string;
 }
 

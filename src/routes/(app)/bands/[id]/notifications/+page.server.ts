@@ -1,0 +1,83 @@
+import { error, fail } from '@sveltejs/kit';
+import type { Actions, PageServerLoad } from './$types';
+import type { NotificationKind } from '#lib/types/database.js';
+
+/** A band's worth of recent news. Older than this has scrolled out of anyone's interest. */
+const SHOWN = 100;
+
+export const load: PageServerLoad = async ({ params, locals: { supabase, safeGetSession } }) => {
+	const { session } = await safeGetSession();
+	if (!session) throw error(401, 'Not authenticated');
+
+	// RLS keeps this to the caller's own rows, and only while they're in the band
+	const { data: rows, error: loadError } = await supabase
+		.from('notifications')
+		.select(
+			'id, kind, read_at, created_at, actor_id, track_id, comment_id, tracks(title), track_comments(body, timestamp_seconds, track_versions(version_number))'
+		)
+		.eq('band_id', params.id)
+		.eq('user_id', session.user.id)
+		.order('created_at', { ascending: false })
+		.limit(SHOWN);
+	if (loadError) throw error(500, 'Could not load your notifications. Please try again.');
+
+	// Profiles can't be embedded (FKs point at auth.users): two-step fetch
+	const actorIds = [...new Set((rows ?? []).map((row) => row.actor_id).filter(Boolean))];
+	const { data: profiles } = actorIds.length
+		? await supabase.from('profiles').select('id, display_name, logo_url').in('id', actorIds)
+		: { data: [] };
+	const profileMap = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+
+	// supabase-js types the many-to-one joins as arrays; at runtime they're objects
+	type Joined = {
+		tracks: { title: string } | null;
+		track_comments: {
+			body: string;
+			timestamp_seconds: number | null;
+			track_versions: { version_number: number } | null;
+		} | null;
+	};
+
+	return {
+		notifications: (rows ?? []).flatMap((row) => {
+			const { tracks: track, track_comments: comment } = row as unknown as Joined;
+			// Both go with the row when they're deleted, so this is only a race
+			if (!track || !comment) return [];
+			return [
+				{
+					id: row.id as string,
+					kind: row.kind as NotificationKind,
+					unread: row.read_at === null,
+					createdAt: row.created_at as string,
+					actor: row.actor_id ? (profileMap.get(row.actor_id) ?? null) : null,
+					demoTitle: track.title,
+					body: comment.body,
+					timestampSeconds: comment.timestamp_seconds,
+					href: `/bands/${params.id}/demos/${row.track_id}?${new URLSearchParams({
+						...(comment.track_versions
+							? { version: String(comment.track_versions.version_number) }
+							: {}),
+						comment: row.comment_id
+					})}`
+				}
+			];
+		})
+	};
+};
+
+export const actions: Actions = {
+	/** Everything waiting in this band, read in one go */
+	markAllRead: async ({ params, locals: { supabase, safeGetSession } }) => {
+		const { session } = await safeGetSession();
+		if (!session) return fail(401, { error: 'Not authenticated' });
+
+		const { error: updateError } = await supabase
+			.from('notifications')
+			.update({ read_at: new Date().toISOString() })
+			.eq('band_id', params.id)
+			.eq('user_id', session.user.id)
+			.is('read_at', null);
+		if (updateError) return fail(500, { error: 'Could not mark those read. Try again.' });
+		return { marked: true };
+	}
+};

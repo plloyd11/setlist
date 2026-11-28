@@ -171,13 +171,26 @@ export async function saveProgress(
 /** A day: more than anyone practices one thing in a sitting */
 const MAX_MINUTES = MAX_SECONDS / 60;
 
-export type LogEdit = { changed: { id: string; seconds: number }[]; removed: string[] };
+export type LogEdit = {
+	changed: { id: string; seconds: number }[];
+	removed: string[];
+	/** Items given a new name, or tied to a song or technique */
+	renamed: { id: string; label: string; kind: Kind; refId: string | null }[];
+};
+
+const LINK_TABLES = { song: 'songs', skill: 'skills' } as const;
 
 /**
  * One session's corrections from the log: `minutes-{item id}` for a new time, `removed`
  * for each item to drop. A time left as it was keeps its seconds, and one taken to
- * nothing is removed, unless a timed run is worth keeping it for. RLS keeps it to the
- * caller's own sessions. Returns what changed, or a message to show.
+ * nothing is removed, unless a timed run is worth keeping it for.
+ *
+ * An item with nothing behind it (free play, a demo, something deleted since) can also
+ * be put right: `label-{item id}` renames it, and `link-{item id}` (`song:{id}` or
+ * `skill:{id}`) ties it to a song or technique, whose title it then takes. An item that
+ * came from a practice screen keeps its name: that's a copy of the title.
+ *
+ * RLS keeps it to the caller's own sessions. Returns what changed, or a message to show.
  */
 export async function editSession(
 	supabase: SupabaseClient,
@@ -188,13 +201,13 @@ export async function editSession(
 
 	const { data: items, error: loadError } = await supabase
 		.from('practice_session_items')
-		.select('id, practice_seconds, run_seconds')
+		.select('id, kind, label, practice_seconds, run_seconds, song_id, exercise_id, skill_id')
 		.eq('session_id', sessionId);
 	if (loadError) return 'Could not save that. Try again.';
 	if (!items?.length) return 'That session is gone. Reload the page.';
 
 	const toRemove = new Set(formData.getAll('removed'));
-	const edit: LogEdit = { changed: [], removed: [] };
+	const edit: LogEdit = { changed: [], removed: [], renamed: [] };
 	for (const item of items) {
 		if (toRemove.has(item.id)) {
 			edit.removed.push(item.id);
@@ -211,6 +224,52 @@ export async function editSession(
 		else edit.changed.push({ id: item.id, seconds: minutes * 60 });
 	}
 
+	for (const item of items) {
+		if (toRemove.has(item.id) || item.song_id || item.exercise_id || item.skill_id) continue;
+
+		const link = formData.get(`link-${item.id}`);
+		if (typeof link === 'string' && link !== '') {
+			const [kind, refId] = link.split(':');
+			if ((kind !== 'song' && kind !== 'skill') || !isUuid(refId)) {
+				return 'Could not save that. Try again.';
+			}
+			// RLS decides what can be linked: the caller's songs and their bands', their own techniques
+			const { data: target } = await supabase
+				.from(LINK_TABLES[kind])
+				.select('id, title')
+				.eq('id', refId)
+				.maybeSingle();
+			if (!target) return 'That song or technique is gone. Pick another.';
+			edit.renamed.push({ id: item.id, label: target.title as string, kind, refId });
+			continue;
+		}
+
+		const raw = formData.get(`label-${item.id}`);
+		if (typeof raw !== 'string') continue;
+		const label = raw.trim();
+		if (!label) return 'Give it a name, so the log can show what it was.';
+		if (label.length > MAX_LABEL_LENGTH) {
+			return `A name can be up to ${MAX_LABEL_LENGTH} characters.`;
+		}
+		if (label !== item.label) {
+			edit.renamed.push({ id: item.id, label, kind: item.kind as Kind, refId: null });
+		}
+	}
+
+	for (const rename of edit.renamed) {
+		const { data, error } = await supabase
+			.from('practice_session_items')
+			.update({
+				label: rename.label,
+				kind: rename.kind,
+				song_id: rename.kind === 'song' ? rename.refId : null,
+				skill_id: rename.kind === 'skill' ? rename.refId : null
+			})
+			.eq('id', rename.id)
+			.eq('session_id', sessionId)
+			.select('id');
+		if (error || !data?.length) return 'Could not save that. Try again.';
+	}
 	for (const change of edit.changed) {
 		const { data, error } = await supabase
 			.from('practice_session_items')

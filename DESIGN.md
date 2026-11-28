@@ -230,6 +230,10 @@ Every Practice tab shares one skeleton: the work on the left, a 20rem rail of in
 
 The Session Board turned to face backwards: the same panel, readings and heat ramp, for time already spent. The period's total is the copper peak, with Days, Average day and Longest day beside it in the quiet reading style. Under them, one sentence on how the period stands, which gives way to the bar being pointed at. The chart is bars only, 24px at most, stacked cold to hot from the baseline, with three gridlines on round times. Week, Month and Year are the same chart at three zooms, never three layouts. The **By type** strip is drawn to scale, and its legend is the filter: a pressed type takes a copper border, and everything below follows it. Most practiced, in the rail, is a list that is its own bar chart: each row's bar is measured against the top row.
 
+### The Demo Console
+
+A demo's page is one instrument and a conversation. The instrument is the console: the waveform over a strip with the transport, POSITION and LENGTH in the TimingBar's idiom (position lights copper while it plays), and steps between pinned comments. It stays put on wider screens while the feedback scrolls under it. The feedback is a cue list, not a stack of cards: rows on hairlines in the order the song plays, each led by its moment in Cartridge, with the Limelight wash on the row the playhead is in. Reactions are small pills with the emoji and the faces of who gave it; the pill takes a copper edge when one of them is yours. Versions sit in the rail, each with how much was said on it.
+
 ### The Song Library
 
 Rows, not a card: hairline dividers on the page, with titles aligned to the heading, the same as Recent setlists on the dashboard. Columns are shared by the head and every row, so attachments read straight down in fixed slots rather than trailing each title. The column heads use the Label idiom and double as the sort controls. The length is the brightest thing in a row. Search and the length filter stay visible, and every row has a visible way to its actions.

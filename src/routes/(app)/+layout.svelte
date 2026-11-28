@@ -3,7 +3,9 @@
 	import BottomNav from '#lib/components/layout/BottomNav.svelte';
 	import RigIndicator from '#lib/components/practice/RigIndicator.svelte';
 	import TourOverlay from '#lib/components/tour/TourOverlay.svelte';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { connectNotifications, refreshNotifications } from '#lib/stores/notifications.svelte.js';
 	import { rig } from '#lib/utils/rig.svelte.js';
 	import { createRigCloud } from '#lib/utils/rigCloud.js';
 
@@ -15,6 +17,13 @@
 	$effect(() => {
 		rig.connect(userId ? createRigCloud(data.supabase, userId) : null);
 	});
+
+	// What's waiting from the bands: counted on each page, and when the tab is looked at
+	// again, which is when a bandmate's comment is most likely to have landed
+	$effect(() => {
+		connectNotifications(userId ? data.supabase : null, userId ?? null);
+	});
+	afterNavigate(() => void refreshNotifications());
 
 	// A phone on a music stand needs every pixel; the shed screen has a Back link
 	let immersive = $derived(
@@ -41,6 +50,12 @@
 		crossorigin="anonymous"
 	/>
 </svelte:head>
+
+<svelte:document
+	onvisibilitychange={() => {
+		if (document.visibilityState === 'visible') void refreshNotifications();
+	}}
+/>
 
 <div class="app-shell flex h-dvh bg-surface-50 dark:bg-surface-950">
 	<Sidebar user={data.user} />

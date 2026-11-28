@@ -426,16 +426,16 @@ test.describe('Practice log', () => {
 			await expect(sessions.getByText('50m', { exact: true })).toBeVisible();
 
 			// Cancel changes nothing
-			await sessions.getByRole('button', { name: /^Edit time on/ }).click();
+			await sessions.getByRole('button', { name: /^Edit session on/ }).click();
 			await sessions.getByRole('button', { name: 'Remove Left Running' }).click();
 			await sessions.getByRole('button', { name: 'Cancel' }).click();
 			await expect(sessions.getByText('45m')).toBeVisible();
 
 			// A new time for one; the other is left alone and keeps its odd seconds
-			await sessions.getByRole('button', { name: /^Edit time on/ }).click();
+			await sessions.getByRole('button', { name: /^Edit session on/ }).click();
 			await sessions.getByLabel('Minutes on Left Running').fill('10');
 			await sessions.getByRole('button', { name: 'Save' }).click();
-			await expect(sessions.getByRole('button', { name: /^Edit time on/ })).toBeVisible();
+			await expect(sessions.getByRole('button', { name: /^Edit session on/ })).toBeVisible();
 			await expect(sessions.getByText('15m', { exact: true })).toBeVisible();
 			expect(await saved()).toEqual([
 				{ label: 'Fine As Is', practice_seconds: 312 },
@@ -444,7 +444,7 @@ test.describe('Practice log', () => {
 			]);
 
 			// Removing can be taken back until it's saved
-			await sessions.getByRole('button', { name: /^Edit time on/ }).click();
+			await sessions.getByRole('button', { name: /^Edit session on/ }).click();
 			await sessions.getByRole('button', { name: 'Remove Fine As Is' }).click();
 			await sessions.getByRole('button', { name: 'Keep Fine As Is' }).click();
 			await sessions.getByRole('button', { name: 'Remove Left Running' }).click();
@@ -454,7 +454,7 @@ test.describe('Practice log', () => {
 			expect((await saved())?.map((item) => item.label)).toEqual(['Fine As Is', 'Old Blip']);
 
 			// The last one out takes the session with it
-			await sessions.getByRole('button', { name: /^Edit time on/ }).click();
+			await sessions.getByRole('button', { name: /^Edit session on/ }).click();
 			await sessions.getByRole('button', { name: 'Remove Fine As Is' }).click();
 			await sessions.getByRole('button', { name: 'Save' }).click();
 			await expect(page.getByText('Nothing logged yet')).toBeVisible();

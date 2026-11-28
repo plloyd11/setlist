@@ -102,8 +102,15 @@ test.describe('Track versions (TRACK-02)', () => {
 			// v1's comment is not shown on v2
 			await expect(userB.page.getByText(v1CommentBody)).not.toBeVisible();
 
-			// Switch back to v1 via the version switcher — its comment is there
-			await userB.page.getByLabel('Demo version').selectOption({ index: 1 });
+			// Switch back to v1 from the list of versions, which says where the comments are
+			const versions = userB.page.getByRole('region', { name: 'Versions' });
+			await expect(versions.getByRole('link')).toHaveCount(2);
+			await expect(versions.getByRole('link', { name: /^v2/ })).toHaveAttribute(
+				'aria-current',
+				'true'
+			);
+			await expect(versions.getByRole('link', { name: /^v1/ })).toContainText(/1\s*comment/);
+			await versions.getByRole('link', { name: /^v1/ }).click();
 			await expect(userB.page).toHaveURL(/version=1/);
 			await expect(userB.page.getByText(/uploaded by/)).toContainText('v1');
 			await expect(userB.page.getByText(v1CommentBody)).toBeVisible();
@@ -111,7 +118,7 @@ test.describe('Track versions (TRACK-02)', () => {
 
 			// Track creator sees both versions too
 			await page.goto(`/bands/${band.id}/demos/${track.id}`);
-			await expect(page.getByLabel('Demo version')).toBeVisible();
+			await expect(page.getByRole('region', { name: 'Versions' }).getByRole('link')).toHaveCount(2);
 			await expect(page.getByText(/uploaded by/)).toContainText('v2');
 		} finally {
 			await userB.cleanup();
@@ -164,21 +171,66 @@ test.describe('Track comments (TRACK-03)', () => {
 			const replyItem = page.locator('[id^="track-comment-"]', { hasText: replyBody }).last();
 			await expect(replyItem.getByRole('button', { name: 'Reply' })).not.toBeVisible();
 
-			// Creator resolves the comment
-			await page.getByRole('button', { name: 'Resolve' }).click();
-			await expect(page.getByText(/^Resolved/)).toBeVisible();
+			// Nothing gets resolved any more: the comments are the history
+			await expect(page.getByRole('button', { name: 'Resolve' })).toHaveCount(0);
 
-			// User B sees the resolved state and deletes their own comment
+			// Creator reacts to the comment: a chip appears at once, counted and pressed
+			const aComment = page.locator('[id^="track-comment-"]', { hasText: commentBody }).first();
+			await aComment.getByRole('button', { name: 'React', exact: true }).click();
+			await page.getByRole('button', { name: 'React with 🔥' }).click();
+			const aChip = aComment.getByTestId('reaction-chip');
+			await expect(aChip).toHaveAttribute('aria-pressed', 'true');
+			await expect(aChip).toHaveAttribute('aria-label', '🔥 1: You');
+			// The chip shows before the write lands, so wait for the row before anyone reloads
+			const saved = async (emoji: string) => {
+				const { count } = await adminClient
+					.from('track_comment_reactions')
+					.select('emoji', { count: 'exact', head: true })
+					.eq('emoji', emoji)
+					.in('user_id', [testUser.id, userB.user.id]);
+				return count;
+			};
+			await expect.poll(() => saved('🔥')).toBe(1);
+
+			// User B sees it, adds theirs to the same chip, and takes it back again.
+			// Hydration first: a chip is there in the server's HTML before it can be pressed.
 			await userB.page.reload();
-			await expect(userB.page.getByText(/^Resolved/)).toBeVisible();
+			await userB.page.waitForLoadState('networkidle');
 			const bComment = userB.page
 				.locator('[id^="track-comment-"]', { hasText: commentBody })
 				.first();
+			const bChip = bComment.getByTestId('reaction-chip');
+			await expect(bChip).toHaveAttribute('aria-pressed', 'false');
+			await bChip.click();
+			await expect(bChip).toHaveAttribute('aria-pressed', 'true');
+			await expect(bChip).toHaveAttribute('aria-label', /^🔥 2: /);
+			await bChip.click();
+			await expect(bChip).toHaveAttribute('aria-pressed', 'false');
+			await expect(bChip).toHaveAttribute('aria-label', /^🔥 1: /);
+			// Tapped twice in a row, the writes still land in order
+			await expect.poll(() => saved('🔥')).toBe(1);
+			// A second kind of reaction sits beside the first
+			await bComment.getByRole('button', { name: 'React', exact: true }).click();
+			await userB.page.getByRole('button', { name: 'React with 🤘' }).click();
+			await expect(bComment.getByTestId('reaction-chip')).toHaveCount(2);
+			await expect.poll(() => saved('🤘')).toBe(1);
+
+			// What's on screen is what was saved
+			await userB.page.reload();
+			await userB.page.waitForLoadState('networkidle');
+			await expect(bComment.getByTestId('reaction-chip')).toHaveCount(2);
+
+			// User B deletes their own comment
 			await bComment.getByRole('button', { name: 'Delete' }).click();
 			await userB.page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
 			await expect(userB.page.getByText(commentBody)).not.toBeVisible();
-			// Replies cascade with the parent
+			// Replies cascade with the parent, and so do its reactions
 			await expect(userB.page.getByText(replyBody)).not.toBeVisible();
+			const { count: left } = await adminClient
+				.from('track_comment_reactions')
+				.select('emoji', { count: 'exact', head: true })
+				.in('user_id', [testUser.id, userB.user.id]);
+			expect(left).toBe(0);
 		} finally {
 			await userB.cleanup();
 			await cleanupTrackAudio(band.id);
@@ -296,6 +348,49 @@ test.describe('Track RLS isolation (TRACK-04)', () => {
 				})
 				.select();
 			expect(insertError !== null || (inserted ?? []).length === 0).toBe(true);
+
+			// Reactions follow their comment: unseen from outside, and not to be added to
+			await adminClient
+				.from('track_comment_reactions')
+				.insert({ comment_id: comment.id, user_id: testUser.id, emoji: '🔥' });
+			const { data: reactions } = await outsiderClient
+				.from('track_comment_reactions')
+				.select('emoji')
+				.eq('comment_id', comment.id);
+			expect(reactions ?? []).toEqual([]);
+			const { error: reactError } = await outsiderClient
+				.from('track_comment_reactions')
+				.insert({ comment_id: comment.id, user_id: outsider.id, emoji: '👍' });
+			expect(reactError).not.toBeNull();
+
+			// Inside the band: your own reactions only. Not one in a bandmate's name, and
+			// not theirs to take back.
+			await adminClient
+				.from('band_members')
+				.insert({ band_id: band.id, user_id: outsider.id, role: 'member' });
+			const { error: forgedError } = await outsiderClient
+				.from('track_comment_reactions')
+				.insert({ comment_id: comment.id, user_id: testUser.id, emoji: '💯' });
+			expect(forgedError).not.toBeNull();
+			await outsiderClient
+				.from('track_comment_reactions')
+				.delete()
+				.eq('comment_id', comment.id)
+				.eq('user_id', testUser.id);
+			const { count: stillThere } = await adminClient
+				.from('track_comment_reactions')
+				.select('emoji', { count: 'exact', head: true })
+				.eq('comment_id', comment.id);
+			expect(stillThere).toBe(1);
+			const { error: ownError } = await outsiderClient
+				.from('track_comment_reactions')
+				.insert({ comment_id: comment.id, user_id: outsider.id, emoji: '👍' });
+			expect(ownError).toBeNull();
+			await adminClient
+				.from('band_members')
+				.delete()
+				.eq('band_id', band.id)
+				.eq('user_id', outsider.id);
 
 			// Sanity: a member CAN sign the same path (via admin-created membership)
 			const { data: memberSigned } = await adminClient.storage

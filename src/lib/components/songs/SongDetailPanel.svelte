@@ -1,14 +1,15 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { refreshAll } from '$app/navigation';
+	import { quintOut } from 'svelte/easing';
 	import { fade, fly } from 'svelte/transition';
 	import type { SupabaseClient } from '@supabase/supabase-js';
 	import type { SongAudio, SongFile } from '#lib/types/database.js';
 	import AudioUploadZone from '#lib/components/ui/AudioUploadZone.svelte';
 	import FileUploadZone from '#lib/components/ui/FileUploadZone.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
-	import { formatDuration } from '#lib/utils/duration.js';
+	import { formatDuration, parseDuration } from '#lib/utils/duration.js';
 
 	type Variant = Omit<SongAudio, 'waveform_peaks'>;
 
@@ -56,6 +57,16 @@
 	let deleteInput: HTMLInputElement;
 	let deleteFileForm: HTMLFormElement;
 	let deleteFileInput: HTMLInputElement;
+	// Only there for the song's owner
+	let audioZone = $state<AudioUploadZone>();
+	let fileZone = $state<FileUploadZone>();
+
+	// One look for every quiet icon button in the attachment rows
+	const iconButton =
+		'rounded-md p-2 text-surface-500 hover:bg-surface-100 hover:text-surface-700 disabled:opacity-50 dark:text-surface-400 dark:hover:bg-surface-700 dark:hover:text-surface-100';
+	const fieldLabel = 'text-sm font-medium text-surface-700 dark:text-surface-300';
+	const field =
+		'focus-live mt-1.5 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-sm text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100 dark:placeholder-surface-300';
 
 	// Details form state — re-seeded when the panel switches songs
 	let editTitle = $state('');
@@ -78,6 +89,14 @@
 			detailsError = '';
 		});
 	});
+
+	// Save stays dim until there's something to save, so Practice is the one
+	// lit button in a panel that's only been opened
+	let dirty = $derived(
+		editTitle.trim() !== song.title.trim() ||
+			parseDuration(editDuration) !== song.duration_seconds ||
+			editNotes.trim() !== (song.notes ?? '').trim()
+	);
 
 	// Upload state owned by the upload zones; the panel only needs the label
 	// fields and the busy flags (to guard closes)
@@ -144,6 +163,27 @@
 		fileError = '';
 	}
 
+	function focusSelect(node: HTMLInputElement) {
+		node.focus();
+		node.select();
+	}
+
+	// The field is about to go: hand focus back to the pencil that opened it,
+	// or it falls out of the panel
+	async function endRename() {
+		const id = renamingId;
+		renamingId = null;
+		await tick();
+		panelEl?.querySelector<HTMLElement>(`[data-rename="${id}"]`)?.focus();
+	}
+
+	// A file that misses its add row would otherwise replace the app with itself
+	function guardStrayDrop(e: DragEvent) {
+		if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault();
+		e.dataTransfer.dropEffect = 'none';
+	}
+
 	async function saveRename() {
 		if (!renamingId || renameSaving) return;
 		const trimmed = renameValue.trim();
@@ -161,7 +201,7 @@
 			else fileError = 'Failed to rename';
 			return;
 		}
-		renamingId = null;
+		await endRename();
 		await refreshAll();
 	}
 
@@ -173,7 +213,7 @@
 			// Stop Esc from also closing the panel
 			e.stopPropagation();
 			e.preventDefault();
-			renamingId = null;
+			endRename();
 		}
 	}
 
@@ -232,9 +272,194 @@
 			? `${(bytes / (1024 * 1024)).toFixed(1)}MB`
 			: `${Math.max(1, Math.round(bytes / 1024))}KB`;
 	}
+
+	// A row leads with its label. Without one the file name stands in, so the
+	// second line only repeats the name when there's a label above it.
+	function secondLine(item: { label: string | null; file_name: string }, fact: string) {
+		return [item.label ? item.file_name : '', fact].filter(Boolean).join(' \u00b7 ');
+	}
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
+
+{#snippet attachmentRow(
+	item: { id: string; label: string | null; file_name: string },
+	table: 'song_audio' | 'song_files',
+	fact: string,
+	onremove: () => void,
+	file: SongFile | null
+)}
+	{@const name = item.label ?? item.file_name}
+	{@const second = secondLine(item, fact)}
+	<li class="flex min-h-14 items-center gap-3 py-2 pr-2 pl-3.5">
+		{#if renamingId === item.id}
+			<input
+				type="text"
+				bind:value={renameValue}
+				use:focusSelect
+				aria-label="Label for {item.file_name}"
+				placeholder={table === 'song_audio'
+					? 'Label, e.g. "No guitar"'
+					: 'Label, e.g. "Rhythm tab"'}
+				maxlength={MAX_LABEL_LENGTH}
+				disabled={renameSaving}
+				onkeydown={handleRenameKeydown}
+				class="focus-live min-w-0 flex-1 rounded-md border border-surface-300 bg-surface-50 px-2.5 py-1.5 text-sm text-surface-900 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100"
+			/>
+			<div class="flex shrink-0 items-center">
+				<button
+					type="button"
+					onclick={saveRename}
+					disabled={renameSaving}
+					class="rounded-md p-2 text-success-600 hover:bg-success-50 disabled:opacity-50 dark:text-success-400 dark:hover:bg-success-900/20"
+					aria-label="Save label"
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<polyline points="20 6 9 17 4 12" />
+					</svg>
+				</button>
+				<button
+					type="button"
+					onclick={endRename}
+					disabled={renameSaving}
+					class={iconButton}
+					aria-label="Cancel rename"
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M18 6 6 18M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+		{:else}
+			<svg
+				class="shrink-0 text-surface-400"
+				width="18"
+				height="18"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				{#if file}
+					<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+					<path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8" />
+				{:else}
+					<path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3" />
+				{/if}
+			</svg>
+			<div class="min-w-0 flex-1">
+				<p class="truncate text-sm font-medium text-surface-900 dark:text-surface-100">{name}</p>
+				{#if second}
+					<p class="truncate text-xs text-surface-500 dark:text-surface-300">{second}</p>
+				{/if}
+			</div>
+			<div class="flex shrink-0 items-center">
+				{#if file?.mime_type === 'application/pdf'}
+					<button
+						type="button"
+						onclick={() => openFile(file)}
+						class="rounded-md px-2 py-1.5 text-xs font-medium text-surface-600 hover:bg-surface-100 hover:text-surface-900 dark:text-surface-300 dark:hover:bg-surface-700 dark:hover:text-surface-100"
+						aria-label="Open {name}"
+					>
+						Open
+					</button>
+				{/if}
+				{#if file}
+					<button
+						type="button"
+						onclick={() => downloadFile(file)}
+						class={iconButton}
+						aria-label="Download {name}"
+					>
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
+						</svg>
+					</button>
+				{/if}
+				{#if canManage}
+					<button
+						type="button"
+						data-rename={item.id}
+						onclick={() => startRename(item, table)}
+						class={iconButton}
+						aria-label="Rename {name}"
+					>
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path
+								d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
+							/>
+						</svg>
+					</button>
+					<button
+						type="button"
+						onclick={onremove}
+						class="rounded-md p-2 text-surface-500 hover:bg-danger-50 hover:text-danger-600 dark:text-surface-400 dark:hover:bg-danger-900/20 dark:hover:text-danger-300"
+						aria-label="Delete {name}"
+					>
+						<svg
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path
+								d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+							/>
+						</svg>
+					</button>
+				{/if}
+			</div>
+		{/if}
+	</li>
+{/snippet}
 
 <!-- Backdrop -->
 <button
@@ -252,22 +477,50 @@
 	aria-modal="true"
 	aria-label="Song details: {song.title}"
 	tabindex="-1"
-	class="fixed inset-y-0 right-0 z-60 flex w-full max-w-lg scroll-pt-24 flex-col overflow-y-auto border-l border-surface-200 bg-surface-50 shadow-xl focus:outline-none dark:border-surface-700 dark:bg-surface-800"
-	transition:fly={{ x: 512, duration: reduceMotion ? 0 : 200, opacity: 1 }}
+	class="fixed inset-y-0 right-0 z-60 flex w-full max-w-xl scroll-pt-44 flex-col overflow-y-auto border-l border-surface-200 bg-surface-50 shadow-xl focus:outline-none dark:border-surface-700 dark:bg-surface-800"
+	transition:fly={{ x: 576, duration: reduceMotion ? 0 : 240, easing: quintOut, opacity: 1 }}
 	onkeydown={handlePanelKeydown}
+	ondragover={guardStrayDrop}
+	ondrop={guardStrayDrop}
 >
-	<!-- Header -->
+	<!-- Header: what the song is, then the one thing most people open it for.
+	     On a phone the facts and Practice share a line to keep the bar short. -->
 	<div
-		class="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-surface-200 bg-surface-50 px-6 py-4 dark:border-surface-700 dark:bg-surface-800"
+		class="sticky top-0 z-10 border-b border-surface-200 bg-surface-50 px-5 pt-4 pb-4 sm:px-8 sm:pt-6 sm:pb-6 dark:border-surface-700 dark:bg-surface-800"
 	>
-		<div class="min-w-0">
+		<div class="flex items-start justify-between gap-4">
 			<h2
-				class="truncate font-display text-lg font-semibold text-surface-900 dark:text-surface-100"
+				class="line-clamp-2 min-w-0 font-display text-2xl leading-tight font-semibold text-balance wrap-break-word text-surface-900 dark:text-surface-100"
 			>
 				{song.title}
 			</h2>
-			<p class="text-xs text-surface-500 dark:text-surface-300">
-				{formatDuration(song.duration_seconds)}
+			<button
+				type="button"
+				onclick={requestClose}
+				disabled={uploadBusy || fileUploadBusy}
+				class="focus-live -mt-1 -mr-2 shrink-0 rounded-lg p-2 text-surface-500 hover:bg-surface-100 hover:text-surface-700 disabled:opacity-50 dark:text-surface-400 dark:hover:bg-surface-700 dark:hover:text-surface-100"
+				aria-label="Close"
+			>
+				<svg
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M18 6 6 18M6 6l12 12" />
+				</svg>
+			</button>
+		</div>
+		<div class="mt-1 flex items-center justify-between gap-3 sm:flex-col sm:items-start sm:gap-4">
+			<p class="text-sm text-surface-600 dark:text-surface-300">
+				<span class="font-medium text-surface-900 dark:text-surface-100">
+					{formatDuration(song.duration_seconds)}
+				</span>
 				{#if variants.length > 0}
 					&middot; {variants.length} audio {variants.length === 1 ? 'file' : 'files'}
 				{/if}
@@ -275,43 +528,24 @@
 					&middot; {files.length} {files.length === 1 ? 'chart' : 'charts'}
 				{/if}
 			</p>
+			{#if practiceHref}
+				<!-- The panel's primary verb: copper, and the only lit button at rest -->
+				<a
+					href={practiceHref}
+					class="hit-44 focus-live inline-flex shrink-0 items-center gap-2 rounded-lg bg-accent-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-accent-600 sm:px-5"
+				>
+					<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+						<path
+							d="M8 5.14v13.72a1 1 0 001.5.86l11-6.86a1 1 0 000-1.72l-11-6.86a1 1 0 00-1.5.86z"
+						/>
+					</svg>
+					Practice
+				</a>
+			{/if}
 		</div>
-		{#if practiceHref}
-			<!-- The panel's primary verb — copper, same vocabulary as primary buttons -->
-			<a
-				href={practiceHref}
-				class="focus-live inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-500 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-accent-600"
-			>
-				<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-					<path d="M8 5.14v13.72a1 1 0 001.5.86l11-6.86a1 1 0 000-1.72l-11-6.86a1 1 0 00-1.5.86z" />
-				</svg>
-				Practice
-			</a>
-		{/if}
-		<button
-			type="button"
-			onclick={requestClose}
-			disabled={uploadBusy || fileUploadBusy}
-			class="focus-live rounded p-1 text-surface-400 hover:bg-surface-100 disabled:opacity-50 dark:hover:bg-surface-700"
-			aria-label="Close"
-		>
-			<svg
-				xmlns="http://www.w3.org/2000/svg"
-				width="20"
-				height="20"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-			>
-				<path d="M18 6 6 18M6 6l12 12" />
-			</svg>
-		</button>
 	</div>
 
-	<div class="flex-1 px-6 py-5">
+	<div class="flex-1 px-5 pt-6 pb-10 sm:px-8 sm:pt-7">
 		<!-- Details -->
 		<form
 			method="POST"
@@ -338,47 +572,40 @@
 			<input type="hidden" name="song_id" value={song.id} />
 			<div class="flex gap-3">
 				<label class="min-w-0 flex-1">
-					<span class="text-sm font-medium text-surface-700 dark:text-surface-300"> Title </span>
-					<input
-						type="text"
-						name="title"
-						bind:value={editTitle}
-						required
-						class="focus-live mt-1 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-surface-900 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100"
-					/>
+					<span class={fieldLabel}>Title</span>
+					<input type="text" name="title" bind:value={editTitle} required class={field} />
 				</label>
-				<label class="w-20 shrink-0">
-					<span class="text-sm font-medium text-surface-700 dark:text-surface-300"> Length </span>
+				<label class="w-24 shrink-0">
+					<span class={fieldLabel}>Length</span>
 					<input
 						type="text"
 						name="duration"
 						bind:value={editDuration}
 						placeholder="3:45"
 						required
-						class="focus-live mt-1 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-center text-surface-900 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100"
+						class="{field} text-center"
 					/>
 				</label>
 			</div>
-			<label class="mt-3 block">
-				<span class="text-sm font-medium text-surface-700 dark:text-surface-300"> Notes </span>
+			<label class="mt-4 block">
+				<span class={fieldLabel}>Notes</span>
 				<textarea
 					name="notes"
 					bind:value={editNotes}
 					rows="3"
 					placeholder="Stage cues, count-ins, tunings..."
-					class="focus-live mt-1 w-full resize-y rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-sm text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100 dark:placeholder-surface-300"
-				></textarea>
+					class="{field} resize-y"></textarea>
 			</label>
 			{#if detailsError}
 				<p role="alert" class="mt-2 text-sm text-danger-600 dark:text-danger-300">
 					{detailsError}
 				</p>
 			{/if}
-			<div class="mt-3 flex items-center gap-3">
+			<div class="mt-4 flex items-center gap-3">
 				<button
 					type="submit"
-					disabled={detailsSaving || !editTitle.trim()}
-					class="focus-live rounded-lg bg-accent-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-accent-600 disabled:opacity-50"
+					disabled={detailsSaving || !dirty || !editTitle.trim()}
+					class="focus-live rounded-lg bg-accent-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-accent-600 disabled:opacity-50 disabled:hover:bg-accent-500"
 				>
 					Save
 				</button>
@@ -389,140 +616,30 @@
 		</form>
 
 		<!-- Rehearsal audio -->
-		<div class="mt-6 border-t border-surface-200 pt-5 dark:border-surface-700">
-			<h3 class="font-display text-base font-semibold text-surface-900 dark:text-surface-100">
+		<section class="mt-8 border-t border-surface-200 pt-7 dark:border-surface-700">
+			<h3 class="font-display text-lg font-semibold text-surface-900 dark:text-surface-100">
 				Rehearsal audio
 			</h3>
-			<p class="mt-0.5 text-xs text-surface-500 dark:text-surface-300">
-				Plays in rehearse mode. Upload variants, like a mix without your instrument.
+			<p class="mt-1 text-sm text-surface-600 dark:text-surface-300">
+				Plays in Rehearse and Practice. Add variants, like a mix without your instrument.
 			</p>
 
 			{#if variants.length > 0}
 				<ul
-					class="mt-3 divide-y divide-surface-200 overflow-hidden rounded-lg border border-surface-200 dark:divide-surface-700 dark:border-surface-700"
+					class="mt-4 divide-y divide-surface-200 rounded-xl border border-surface-200 dark:divide-surface-700 dark:border-surface-700"
 				>
 					{#each variants as variant (variant.id)}
-						<li class="flex items-center gap-3 px-3 py-2.5">
-							{#if renamingId === variant.id}
-								<input
-									type="text"
-									bind:value={renameValue}
-									placeholder={'Label, e.g. "No guitar"'}
-									maxlength={MAX_LABEL_LENGTH}
-									disabled={renameSaving}
-									onkeydown={handleRenameKeydown}
-									class="focus-live min-w-0 flex-1 rounded border border-surface-300 bg-surface-50 px-2 py-1 text-sm text-surface-900 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100"
-								/>
-								<button
-									type="button"
-									onclick={saveRename}
-									disabled={renameSaving}
-									class="rounded p-1 text-success-600 hover:bg-success-50 disabled:opacity-50 dark:text-success-400 dark:hover:bg-success-900/20"
-									aria-label="Save label"
-								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										width="18"
-										height="18"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<polyline points="20 6 9 17 4 12" />
-									</svg>
-								</button>
-								<button
-									type="button"
-									onclick={() => (renamingId = null)}
-									disabled={renameSaving}
-									class="rounded p-1 text-surface-400 hover:bg-surface-100 dark:hover:bg-surface-700"
-									aria-label="Cancel rename"
-								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										width="18"
-										height="18"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<path d="M18 6 6 18M6 6l12 12" />
-									</svg>
-								</button>
-							{:else}
-								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-medium text-surface-900 dark:text-surface-100">
-										{#if variant.label}
-											{variant.label}
-										{:else}
-											<span class="text-surface-500 italic dark:text-surface-300">Unlabeled</span>
-										{/if}
-									</p>
-									<p class="truncate text-xs text-surface-500 dark:text-surface-300">
-										{variant.file_name}
-										{#if variant.duration_seconds}
-											&middot; {formatDuration(Math.round(variant.duration_seconds))}
-										{/if}
-									</p>
-								</div>
-								{#if canManage}
-									<button
-										type="button"
-										onclick={() => startRename(variant, 'song_audio')}
-										class="rounded p-1 text-surface-400 hover:bg-surface-100 hover:text-surface-600 dark:hover:bg-surface-700 dark:hover:text-surface-200"
-										aria-label="Rename {variant.label ?? variant.file_name}"
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											width="16"
-											height="16"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="2"
-											stroke-linecap="round"
-											stroke-linejoin="round"
-										>
-											<path
-												d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
-											/>
-										</svg>
-									</button>
-									<button
-										type="button"
-										onclick={() => handleDeleteVariant(variant)}
-										class="rounded p-1 text-surface-400 hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-900/20 dark:hover:text-danger-400"
-										aria-label="Delete {variant.label ?? variant.file_name}"
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											width="16"
-											height="16"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="2"
-											stroke-linecap="round"
-											stroke-linejoin="round"
-										>
-											<path
-												d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-											/>
-										</svg>
-									</button>
-								{/if}
-							{/if}
-						</li>
+						{@render attachmentRow(
+							variant,
+							'song_audio',
+							variant.duration_seconds ? formatDuration(Math.round(variant.duration_seconds)) : '',
+							() => handleDeleteVariant(variant),
+							null
+						)}
 					{/each}
 				</ul>
 			{:else}
-				<p class="mt-3 text-sm text-surface-500 dark:text-surface-300">
+				<p class="mt-4 text-sm text-surface-600 dark:text-surface-300">
 					No audio yet{canManage
 						? '. Upload a mix to rehearse with.'
 						: ". Only the song's owner can upload rehearsal audio."}
@@ -534,29 +651,41 @@
 			{/if}
 
 			{#if canManage}
-				<div class="mt-4">
-					<input
-						type="text"
-						bind:value={label}
-						placeholder={'Label, e.g. "No guitar" (optional)'}
-						maxlength={MAX_LABEL_LENGTH}
-						disabled={uploadBusy}
-						class="focus-live mb-3 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-sm text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100 dark:placeholder-surface-300"
-					/>
-
+				<div class={variants.length > 0 ? 'mt-2' : 'mt-3'}>
 					<AudioUploadZone
+						bind:this={audioZone}
 						{supabase}
 						bucket="song-audio"
 						makePath={(ext) => `songs/${song.id}/${crypto.randomUUID()}.${ext}`}
 						action={uploadAction}
 						uploadLabel="Upload audio"
-						dense
+						compact
 						bind:busy={uploadBusy}
+						oncancel={() => (label = '')}
 						onsuccess={async (_data, update) => {
 							label = '';
 							await update({ reset: true });
 						}}
 					>
+						{#snippet details()}
+							<label class="mt-3 block">
+								<span class={fieldLabel}>
+									Label
+									<span class="font-normal text-surface-500 dark:text-surface-300">(optional)</span>
+								</span>
+								<input
+									type="text"
+									bind:value={label}
+									placeholder={'e.g. "No guitar"'}
+									maxlength={MAX_LABEL_LENGTH}
+									disabled={uploadBusy}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') audioZone?.submit();
+									}}
+									class={field}
+								/>
+							</label>
+						{/snippet}
 						{#snippet fields()}
 							<input type="hidden" name="song_id" value={song.id} />
 							<input type="hidden" name="label" value={label} />
@@ -564,170 +693,33 @@
 					</AudioUploadZone>
 				</div>
 			{/if}
-		</div>
+		</section>
 
 		<!-- Charts & tabs -->
-		<div class="mt-6 border-t border-surface-200 pt-5 dark:border-surface-700">
-			<h3 class="font-display text-base font-semibold text-surface-900 dark:text-surface-100">
+		<section class="mt-8 border-t border-surface-200 pt-7 dark:border-surface-700">
+			<h3 class="font-display text-lg font-semibold text-surface-900 dark:text-surface-100">
 				Charts & tabs
 			</h3>
-			<p class="mt-0.5 text-xs text-surface-500 dark:text-surface-300">
-				PDFs, Word docs, Guitar Pro and TuxGuitar files: chord charts, tabs, lyric sheets.
+			<p class="mt-1 text-sm text-surface-600 dark:text-surface-300">
+				Chord charts, tabs and lyric sheets. PDFs and tabs open on the practice screen.
 			</p>
 
 			{#if files.length > 0}
 				<ul
-					class="mt-3 divide-y divide-surface-200 overflow-hidden rounded-lg border border-surface-200 dark:divide-surface-700 dark:border-surface-700"
+					class="mt-4 divide-y divide-surface-200 rounded-xl border border-surface-200 dark:divide-surface-700 dark:border-surface-700"
 				>
 					{#each files as file (file.id)}
-						<li class="flex items-center gap-3 px-3 py-2.5">
-							{#if renamingId === file.id}
-								<input
-									type="text"
-									bind:value={renameValue}
-									placeholder={'Label, e.g. "Rhythm tab"'}
-									maxlength={MAX_LABEL_LENGTH}
-									disabled={renameSaving}
-									onkeydown={handleRenameKeydown}
-									class="focus-live min-w-0 flex-1 rounded border border-surface-300 bg-surface-50 px-2 py-1 text-sm text-surface-900 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100"
-								/>
-								<button
-									type="button"
-									onclick={saveRename}
-									disabled={renameSaving}
-									class="rounded p-1 text-success-600 hover:bg-success-50 disabled:opacity-50 dark:text-success-400 dark:hover:bg-success-900/20"
-									aria-label="Save label"
-								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										width="18"
-										height="18"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<polyline points="20 6 9 17 4 12" />
-									</svg>
-								</button>
-								<button
-									type="button"
-									onclick={() => (renamingId = null)}
-									disabled={renameSaving}
-									class="rounded p-1 text-surface-400 hover:bg-surface-100 dark:hover:bg-surface-700"
-									aria-label="Cancel rename"
-								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										width="18"
-										height="18"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<path d="M18 6 6 18M6 6l12 12" />
-									</svg>
-								</button>
-							{:else}
-								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-medium text-surface-900 dark:text-surface-100">
-										{#if file.label}
-											{file.label}
-										{:else}
-											<span class="text-surface-500 italic dark:text-surface-300">Unlabeled</span>
-										{/if}
-									</p>
-									<p class="truncate text-xs text-surface-500 dark:text-surface-300">
-										{file.file_name} &middot; {formatSize(file.file_size_bytes)}
-									</p>
-								</div>
-								{#if file.mime_type === 'application/pdf'}
-									<button
-										type="button"
-										onclick={() => openFile(file)}
-										class="rounded px-1.5 py-1 text-xs font-medium text-surface-500 hover:bg-surface-100 hover:text-surface-700 dark:text-surface-300 dark:hover:bg-surface-700 dark:hover:text-surface-100"
-										aria-label="Open {file.label ?? file.file_name}"
-									>
-										Open
-									</button>
-								{/if}
-								<button
-									type="button"
-									onclick={() => downloadFile(file)}
-									class="rounded p-1 text-surface-400 hover:bg-surface-100 hover:text-surface-600 dark:hover:bg-surface-700 dark:hover:text-surface-200"
-									aria-label="Download {file.label ?? file.file_name}"
-								>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										width="16"
-										height="16"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
-									</svg>
-								</button>
-								{#if canManage}
-									<button
-										type="button"
-										onclick={() => startRename(file, 'song_files')}
-										class="rounded p-1 text-surface-400 hover:bg-surface-100 hover:text-surface-600 dark:hover:bg-surface-700 dark:hover:text-surface-200"
-										aria-label="Rename {file.label ?? file.file_name}"
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											width="16"
-											height="16"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="2"
-											stroke-linecap="round"
-											stroke-linejoin="round"
-										>
-											<path
-												d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
-											/>
-										</svg>
-									</button>
-									<button
-										type="button"
-										onclick={() => handleDeleteFile(file)}
-										class="rounded p-1 text-surface-400 hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-900/20 dark:hover:text-danger-400"
-										aria-label="Delete {file.label ?? file.file_name}"
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											width="16"
-											height="16"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="2"
-											stroke-linecap="round"
-											stroke-linejoin="round"
-										>
-											<path
-												d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-											/>
-										</svg>
-									</button>
-								{/if}
-							{/if}
-						</li>
+						{@render attachmentRow(
+							file,
+							'song_files',
+							formatSize(file.file_size_bytes),
+							() => handleDeleteFile(file),
+							file
+						)}
 					{/each}
 				</ul>
 			{:else}
-				<p class="mt-3 text-sm text-surface-500 dark:text-surface-300">
+				<p class="mt-4 text-sm text-surface-600 dark:text-surface-300">
 					No charts yet{canManage
 						? '. Add a tab or chord chart to practice with.'
 						: ". Only the song's owner can upload charts."}
@@ -739,29 +731,41 @@
 			{/if}
 
 			{#if canManage}
-				<div class="mt-4">
-					<input
-						type="text"
-						bind:value={fileLabel}
-						placeholder={'Label, e.g. "Rhythm tab" (optional)'}
-						maxlength={MAX_LABEL_LENGTH}
-						disabled={fileUploadBusy}
-						class="focus-live mb-3 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-sm text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100 dark:placeholder-surface-300"
-					/>
-
+				<div class={files.length > 0 ? 'mt-2' : 'mt-3'}>
 					<FileUploadZone
+						bind:this={fileZone}
 						{supabase}
 						bucket="song-files"
 						makePath={(ext) => `songs/${song.id}/${crypto.randomUUID()}.${ext}`}
 						action={uploadFileAction}
 						uploadLabel="Upload chart"
-						dense
+						compact
 						bind:busy={fileUploadBusy}
+						oncancel={() => (fileLabel = '')}
 						onsuccess={async (_data, update) => {
 							fileLabel = '';
 							await update({ reset: true });
 						}}
 					>
+						{#snippet details()}
+							<label class="mt-3 block">
+								<span class={fieldLabel}>
+									Label
+									<span class="font-normal text-surface-500 dark:text-surface-300">(optional)</span>
+								</span>
+								<input
+									type="text"
+									bind:value={fileLabel}
+									placeholder={'e.g. "Rhythm tab"'}
+									maxlength={MAX_LABEL_LENGTH}
+									disabled={fileUploadBusy}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') fileZone?.submit();
+									}}
+									class={field}
+								/>
+							</label>
+						{/snippet}
 						{#snippet fields()}
 							<input type="hidden" name="song_id" value={song.id} />
 							<input type="hidden" name="label" value={fileLabel} />
@@ -769,10 +773,10 @@
 					</FileUploadZone>
 				</div>
 			{/if}
-		</div>
+		</section>
 
 		{#if ondelete}
-			<div class="mt-6 border-t border-surface-200 pt-5 dark:border-surface-700">
+			<div class="mt-8 border-t border-surface-200 pt-6 dark:border-surface-700">
 				<button
 					type="button"
 					onclick={ondelete}

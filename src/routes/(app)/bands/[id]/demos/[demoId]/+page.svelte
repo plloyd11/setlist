@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { memberName } from '#lib/utils/memberName.js';
+	import { formatDuration } from '#lib/utils/duration.js';
+	import Digits from '#lib/components/ui/Digits.svelte';
 	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { goto, refreshAll } from '$app/navigation';
+	import { page } from '$app/state';
+	import { markDemoRead } from '#lib/stores/notifications.svelte.js';
+	import { flipReaction } from '#lib/utils/reactions.js';
 	import WaveformPlayer from '#lib/components/tracks/WaveformPlayer.svelte';
 	import VersionSwitcher from '#lib/components/tracks/VersionSwitcher.svelte';
 	import TrackUploadForm from '#lib/components/tracks/TrackUploadForm.svelte';
@@ -14,6 +19,34 @@
 	let { data } = $props();
 
 	let bandId = $derived(data.band.id);
+
+	// Bandmates who can be tagged: everyone in the band with a name to write, but not
+	// the one writing
+	let taggable = $derived(
+		data.memberIds
+			.filter((id) => id !== data.currentUserId)
+			.flatMap((id) => {
+				const name = data.profiles[id]?.display_name?.trim();
+				return name ? [{ id, name }] : [];
+			})
+	);
+
+	// Opening a demo is reading what was said on it, so its notifications are done with
+	let demoId = $derived(data.track.id);
+	$effect(() => {
+		void markDemoRead(demoId);
+	});
+
+	// A notification's link names the comment it's about: bring that one into view.
+	// Once per link, or every reload of the page's data would scroll back to it.
+	let shownComment: string | null = null;
+	$effect(() => {
+		const wanted = page.url.searchParams.get('comment');
+		if (!wanted || wanted === shownComment || !commentList) return;
+		if (!data.comments.some((comment) => comment.id === wanted)) return;
+		shownComment = wanted;
+		commentList.scrollToComment(wanted);
+	});
 
 	// Every load mints a new signed URL for the same file, and any comment action
 	// reruns the load. WaveformPlayer rebuilds itself when its URL changes, so give
@@ -37,9 +70,25 @@
 			if (next.versionId !== source.versionId || wantFreshUrl) {
 				source = next;
 				wantFreshUrl = false;
+				// A new player is on its way: this page's transport waits for it
+				playerReady = false;
+				playing = false;
 			}
 		});
 	});
+
+	// The transport and readings are this page's own, set into the console under the
+	// waveform. The player says when it's ready and whether it's going.
+	let playerReady = $state(false);
+	let playing = $state(false);
+	let measuredLength = $state(0);
+	let length = $derived(data.selectedVersion.duration_seconds ?? measuredLength);
+
+	const stepButton =
+		'focus-live flex h-10 w-10 items-center justify-center rounded-lg border border-surface-300 text-surface-700 transition-colors duration-150 hover:bg-surface-100 disabled:opacity-40 disabled:hover:bg-transparent dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700';
+
+	const shortDate = (iso: string) =>
+		new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 	let showVersionForm = $state(false);
 	let currentTime = $state(0);
 	let replyTo = $state<EnrichedComment | null>(null);
@@ -48,10 +97,6 @@
 	let commentList: CommentList | undefined = $state();
 	let confirmDialog: ConfirmDialog;
 	let toast: Toast;
-	let resolveForm: HTMLFormElement;
-	let resolveInput: HTMLInputElement;
-	let unresolveForm: HTMLFormElement;
-	let unresolveInput: HTMLInputElement;
 	let deleteCommentForm: HTMLFormElement;
 	let deleteCommentInput: HTMLInputElement;
 	let deleteTrackForm: HTMLFormElement;
@@ -82,8 +127,7 @@
 			.map((c) => ({
 				id: c.id,
 				time: c.timestamp_seconds ?? 0,
-				label: c.body.length > 60 ? `${c.body.slice(0, 60)}...` : c.body,
-				resolved: c.resolved_at !== null
+				label: c.body.length > 60 ? `${c.body.slice(0, 60)}...` : c.body
 			}));
 		let activeId: string | null = null;
 		let activeTime = -1;
@@ -98,6 +142,17 @@
 
 	function seekTo(time: number) {
 		player?.seekTo(time);
+	}
+
+	// Stepping between pinned comments. Going back, a comment just passed counts as
+	// where you are, so a second press reaches the one before it.
+	let commentTimes = $derived(markers.map((marker) => marker.time).sort((a, b) => a - b));
+	let nextComment = $derived(commentTimes.find((time) => time > currentTime + 0.25));
+	let previousComment = $derived(commentTimes.findLast((time) => time < currentTime - 1));
+
+	function stepComment(direction: 1 | -1) {
+		const target = direction === 1 ? nextComment : previousComment;
+		if (target !== undefined) seekTo(target);
 	}
 
 	// Space toggles playback from anywhere on the page except form fields and
@@ -116,14 +171,42 @@
 		goto(`?version=${result.versionNumber}`, { reset: false, refreshAll: true });
 	}
 
-	function handleToggleResolve(comment: EnrichedComment) {
-		if (comment.resolved_at) {
-			unresolveInput.value = comment.id;
-			unresolveForm.requestSubmit();
-		} else {
-			resolveInput.value = comment.id;
-			resolveForm.requestSubmit();
-		}
+	// Reactions change on the spot and are written behind: a tap that waited on the
+	// server would feel broken. What the page was loaded with is the truth again after
+	// any reload, and a write that fails is put back.
+	// svelte-ignore state_referenced_locally
+	let reactions = $state(data.reactions);
+	$effect(() => {
+		reactions = data.reactions;
+	});
+
+	// Writes go one at a time, in the order they were tapped: a quick second tap on the
+	// same emoji must not reach the table before the first has landed
+	let reactionWrites: Promise<void> = Promise.resolve();
+
+	function handleReact(comment: EnrichedComment, emoji: string) {
+		const flip = { comment_id: comment.id, user_id: data.currentUserId, emoji };
+		const mine = reactions.some(
+			(row) =>
+				row.comment_id === flip.comment_id && row.user_id === flip.user_id && row.emoji === emoji
+		);
+		reactions = flipReaction(reactions, flip);
+
+		reactionWrites = reactionWrites.then(async () => {
+			const table = data.supabase.from('track_comment_reactions');
+			const { error: writeError } = mine
+				? await table
+						.delete()
+						.eq('comment_id', flip.comment_id)
+						.eq('user_id', flip.user_id)
+						.eq('emoji', emoji)
+				: await table.insert(flip);
+			if (writeError) {
+				// Flipped back, not restored from a copy: other taps may have landed since
+				reactions = flipReaction(reactions, flip);
+				toast.show('Could not save that reaction', { variant: 'error' });
+			}
+		});
 	}
 
 	async function handleDeleteComment(comment: EnrichedComment) {
@@ -187,19 +270,21 @@
 				{data.track.title}
 			</h1>
 			{#if data.track.description}
-				<p class="mt-1 text-sm text-surface-500 dark:text-surface-300">{data.track.description}</p>
+				<p class="mt-1 max-w-prose text-sm text-surface-500 dark:text-surface-300">
+					{data.track.description}
+				</p>
 			{/if}
-			<p class="mt-1 text-xs text-surface-500 dark:text-surface-300">
-				v{data.selectedVersion.version_number}
-				&middot; {data.selectedVersion.file_name}
-				&middot; uploaded by {memberName(uploaderProfile)}
-				&middot; {uploadedLabel}
-			</p>
 		</div>
 
 		<div class="flex items-center gap-2">
+			<!-- Wider screens switch versions from the list beside the feedback -->
 			{#if data.versions.length > 1}
-				<VersionSwitcher versions={data.versions} selected={data.selectedVersion.version_number} />
+				<div class="xl:hidden">
+					<VersionSwitcher
+						versions={data.versions}
+						selected={data.selectedVersion.version_number}
+					/>
+				</div>
 			{/if}
 			<button
 				onclick={() => (showVersionForm = !showVersionForm)}
@@ -241,102 +326,289 @@
 		</p>
 	{/if}
 
-	<!-- Player -->
-	<div class="mt-4">
-		{#if source.url && !audioFailed}
-			{#key source.versionId}
-				<WaveformPlayer
-					bind:this={player}
-					url={source.url}
-					peaks={source.peaks}
-					duration={source.duration}
-					{markers}
-					ontimeupdate={(t) => (currentTime = t)}
-					onmarkerclick={(id) => commentList?.scrollToComment(id)}
-					onloaderror={handlePlayerError}
-				/>
-			{/key}
-		{:else}
-			<div
-				class="rounded-xl border border-surface-200 bg-surface-50 p-6 text-center text-sm text-surface-500 dark:border-surface-800 dark:bg-surface-900 dark:text-surface-300"
-			>
-				Could not load audio for this version. Try refreshing the page.
-			</div>
-		{/if}
+	<!-- The console: the waveform over its transport and readings. On wider screens it
+	     stays put while the feedback scrolls under it, so a comment and the moment it's
+	     about are on screen together. The band behind it is the page's own colour. -->
+	<div
+		class="z-20 -mx-4 mt-2 bg-surface-50 px-4 pt-2 pb-3 md:sticky md:top-0 md:-mx-8 md:px-8 dark:bg-surface-950"
+	>
+		<section
+			aria-label="Player"
+			class="rounded-xl border border-surface-200 bg-surface-50 shadow-md dark:border-surface-700 dark:bg-surface-800"
+		>
+			{#if source.url && !audioFailed}
+				<!-- Room under the waveform for the comment markers that hang below it -->
+				<div class="px-4 pt-4 pb-6">
+					{#key source.versionId}
+						<WaveformPlayer
+							bind:this={player}
+							url={source.url}
+							peaks={source.peaks}
+							duration={source.duration}
+							{markers}
+							bare
+							height={112}
+							transport={false}
+							readout={false}
+							ontimeupdate={(t) => (currentTime = t)}
+							onmarkerclick={(id) => commentList?.scrollToComment(id)}
+							onloaderror={handlePlayerError}
+							onready={() => {
+								playerReady = true;
+								measuredLength = player?.getDuration() ?? 0;
+							}}
+							onplaystatechange={(now) => (playing = now)}
+						/>
+					{/key}
+				</div>
+
+				<div
+					class="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-surface-200 px-4 py-3 dark:border-surface-700"
+				>
+					<button
+						type="button"
+						onclick={() => player?.playPause()}
+						disabled={!playerReady}
+						aria-label={playing ? 'Pause' : 'Play'}
+						class="focus-live flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent-500 text-white shadow-sm transition-colors duration-150 hover:bg-accent-600 disabled:opacity-50"
+					>
+						{#if playing}
+							<svg
+								width="18"
+								height="18"
+								viewBox="0 0 24 24"
+								fill="currentColor"
+								aria-hidden="true"
+							>
+								<rect x="6" y="4" width="4" height="16" rx="1" />
+								<rect x="14" y="4" width="4" height="16" rx="1" />
+							</svg>
+						{:else}
+							<svg
+								width="18"
+								height="18"
+								viewBox="0 0 24 24"
+								fill="currentColor"
+								aria-hidden="true"
+							>
+								<path
+									d="M8 5.14v13.72a1 1 0 001.5.86l11-6.86a1 1 0 000-1.72l-11-6.86a1 1 0 00-1.5.86z"
+								/>
+							</svg>
+						{/if}
+					</button>
+
+					<!-- Readings in the TimingBar's idiom: the position is the one that moves, so
+					     it's the one that lights while it does -->
+					<dl class="flex items-end gap-5">
+						<div>
+							<dt class="text-label text-surface-500 uppercase dark:text-surface-300">Position</dt>
+							<dd
+								data-testid="demo-position"
+								class="mt-0.5 font-display text-2xl leading-none font-bold {playing
+									? 'text-accent-600 dark:text-accent-hot'
+									: 'text-surface-900 dark:text-surface-100'}"
+							>
+								<Digits value={formatDuration(Math.round(currentTime))} />
+							</dd>
+						</div>
+						<div>
+							<dt class="text-label text-surface-500 uppercase dark:text-surface-300">Length</dt>
+							<dd
+								class="mt-0.5 font-display text-2xl leading-none font-bold text-surface-500 dark:text-surface-300"
+							>
+								{formatDuration(Math.round(length))}
+							</dd>
+						</div>
+					</dl>
+
+					{#if markers.length > 0}
+						<!-- From one pinned comment to the next, the way a DAW steps through markers -->
+						<div class="flex items-center gap-1">
+							<button
+								type="button"
+								onclick={() => stepComment(-1)}
+								disabled={!playerReady || previousComment === undefined}
+								aria-label="Previous comment"
+								title="Previous comment"
+								class={stepButton}
+							>
+								<svg viewBox="0 0 16 16" class="h-4 w-4" fill="none" aria-hidden="true">
+									<path
+										d="M11.5 3.5 6 8l5.5 4.5M4 3.5v9"
+										stroke="currentColor"
+										stroke-width="1.5"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/>
+								</svg>
+							</button>
+							<button
+								type="button"
+								onclick={() => stepComment(1)}
+								disabled={!playerReady || nextComment === undefined}
+								aria-label="Next comment"
+								title="Next comment"
+								class={stepButton}
+							>
+								<svg viewBox="0 0 16 16" class="h-4 w-4" fill="none" aria-hidden="true">
+									<path
+										d="M4.5 3.5 10 8l-5.5 4.5M12 3.5v9"
+										stroke="currentColor"
+										stroke-width="1.5"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/>
+								</svg>
+							</button>
+						</div>
+					{/if}
+
+					<p
+						class="ml-auto min-w-0 text-right text-xs text-balance text-surface-500 dark:text-surface-300"
+					>
+						<span
+							class="mr-1 rounded-full bg-accent-100 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-400"
+							>v{data.selectedVersion.version_number}</span
+						>
+						{data.selectedVersion.file_name}
+						&middot; uploaded by {memberName(uploaderProfile)}
+						&middot; {uploadedLabel}
+					</p>
+				</div>
+			{:else}
+				<p class="p-6 text-center text-sm text-surface-500 dark:text-surface-300">
+					Could not load audio for this version. Try refreshing the page.
+				</p>
+			{/if}
+		</section>
 	</div>
 
-	<!-- Comments -->
-	<div class="mt-6">
-		<h2 class="font-display text-xl text-surface-900 dark:text-surface-100">Feedback</h2>
-		<div class="mt-3">
-			<CommentForm
-				versionId={data.selectedVersion.id}
-				{currentTime}
-				{replyTo}
-				oncancelreply={() => (replyTo = null)}
-				onposted={() => {
-					replyTo = null;
-					toast.show('Comment posted', { variant: 'success' });
-				}}
-			/>
-		</div>
-		<div class="mt-4">
-			<CommentList
-				bind:this={commentList}
-				comments={data.comments}
-				profiles={data.profiles}
-				currentUserId={data.currentUserId}
-				isOwner={data.isOwner}
-				{currentTime}
-				onseek={seekTo}
-				onreply={(c) => (replyTo = c)}
-				ontoggleresolve={handleToggleResolve}
-				ondelete={handleDeleteComment}
-			/>
-		</div>
+	<!-- The work on the left, a rail on the right, as on every other page of the app -->
+	<div
+		class="mt-3 grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-8 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start"
+	>
+		<section aria-labelledby="feedback-heading" class="min-w-0">
+			<div class="flex items-baseline gap-3">
+				<h2
+					id="feedback-heading"
+					class="font-display text-xl text-surface-900 dark:text-surface-100"
+				>
+					Feedback
+				</h2>
+				{#if data.comments.length > 0}
+					<span class="text-sm text-surface-500 dark:text-surface-300">
+						{data.comments.length}
+						{data.comments.length === 1 ? 'comment' : 'comments'}
+					</span>
+				{/if}
+			</div>
+			<div class="mt-3">
+				<CommentForm
+					versionId={data.selectedVersion.id}
+					{currentTime}
+					{replyTo}
+					members={taggable}
+					oncancelreply={() => (replyTo = null)}
+					onposted={() => {
+						replyTo = null;
+						toast.show('Comment posted', { variant: 'success' });
+					}}
+				/>
+			</div>
+			<div class="mt-4">
+				<CommentList
+					bind:this={commentList}
+					comments={data.comments}
+					profiles={data.profiles}
+					currentUserId={data.currentUserId}
+					isOwner={data.isOwner}
+					{currentTime}
+					onseek={seekTo}
+					onreply={(c) => (replyTo = c)}
+					{reactions}
+					onreact={handleReact}
+					ondelete={handleDeleteComment}
+				/>
+			</div>
+		</section>
+
+		<aside class="flex min-w-0 flex-col gap-4">
+			<section aria-labelledby="versions-heading">
+				<h2
+					id="versions-heading"
+					class="font-display text-lg font-semibold text-surface-900 dark:text-surface-100"
+				>
+					Versions
+				</h2>
+				<!-- Each take keeps its own comments, so the count says where the talk is -->
+				<ol
+					class="mt-2 divide-y divide-surface-200 overflow-hidden rounded-xl border border-surface-200 bg-surface-50 dark:divide-surface-700 dark:border-surface-700 dark:bg-surface-800"
+				>
+					{#each data.versions as version (version.id)}
+						{@const current = version.id === data.selectedVersion.id}
+						{@const said = data.commentCounts[version.id] ?? 0}
+						<li>
+							<a
+								href="?version={version.version_number}"
+								data-sveltekit-reset="false"
+								aria-current={current ? 'true' : undefined}
+								class="focus-inset flex min-h-13 items-center gap-3 px-4 py-2.5 transition-[background-color] duration-150 {current
+									? 'bg-surface-100 dark:bg-surface-700/60'
+									: 'hover:bg-surface-100 dark:hover:bg-surface-700/40'}"
+							>
+								<span
+									class="flex h-7 min-w-9 shrink-0 items-center justify-center rounded-md px-1.5 text-xs font-bold {current
+										? 'bg-accent-500 text-white'
+										: 'bg-accent-100 text-accent-700 dark:bg-accent-900/30 dark:text-accent-400'}"
+								>
+									v{version.version_number}
+								</span>
+								<span class="min-w-0 flex-1">
+									<span
+										class="block truncate text-sm font-medium text-surface-900 dark:text-surface-100"
+									>
+										{version.file_name}
+									</span>
+									<span class="block truncate text-xs text-surface-500 dark:text-surface-300">
+										{memberName(version.uploaded_by ? data.profiles[version.uploaded_by] : null)}
+										&middot; {shortDate(version.created_at)}{current ? ' · listening' : ''}
+									</span>
+								</span>
+								{#if said > 0}
+									<span
+										class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-surface-700 dark:text-surface-200"
+									>
+										<svg viewBox="0 0 16 16" class="h-3.5 w-3.5" fill="none" aria-hidden="true">
+											<path
+												d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8l-3 2.5v-2.5h-.5a2 2 0 0 1-2-2v-4Z"
+												stroke="currentColor"
+												stroke-width="1.3"
+												stroke-linejoin="round"
+											/>
+										</svg>
+										{said}<span class="sr-only"> {said === 1 ? 'comment' : 'comments'}</span>
+									</span>
+								{/if}
+							</a>
+						</li>
+					{/each}
+				</ol>
+			</section>
+
+			<!-- The shed screen: this demo with loop, speed and the metronome -->
+			<a
+				href="/demos/{data.track.id}/practice?from=/bands/{bandId}/demos/{data.track.id}"
+				class="focus-live inline-flex min-h-11 items-center justify-center rounded-lg border border-surface-300 px-4 text-sm font-medium text-surface-700 transition-colors duration-150 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700"
+			>
+				Practice this demo
+			</a>
+		</aside>
 	</div>
 </div>
 
 <ConfirmDialog bind:this={confirmDialog} />
 <Toast bind:this={toast} />
-
-<!-- Hidden resolve form -->
-<form
-	bind:this={resolveForm}
-	method="POST"
-	action="?/resolveComment"
-	class="hidden"
-	use:enhance={() => {
-		return async ({ result, update }) => {
-			if (result.type === 'success') {
-				await update();
-			} else if (result.type === 'failure') {
-				toast.show('Failed to resolve comment', { variant: 'error' });
-			}
-		};
-	}}
->
-	<input bind:this={resolveInput} type="hidden" name="comment_id" value="" />
-</form>
-
-<!-- Hidden unresolve form -->
-<form
-	bind:this={unresolveForm}
-	method="POST"
-	action="?/unresolveComment"
-	class="hidden"
-	use:enhance={() => {
-		return async ({ result, update }) => {
-			if (result.type === 'success') {
-				await update();
-			} else if (result.type === 'failure') {
-				toast.show('Failed to reopen comment', { variant: 'error' });
-			}
-		};
-	}}
->
-	<input bind:this={unresolveInput} type="hidden" name="comment_id" value="" />
-</form>
 
 <!-- Hidden delete comment form -->
 <form

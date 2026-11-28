@@ -16,6 +16,7 @@ interface BandTrack {
 	description: string | null;
 	updated_at: string;
 	versionCount: number;
+	commentCount: number;
 	latestVersion: {
 		version_number: number;
 		duration_seconds: number | null;
@@ -40,7 +41,7 @@ export const load: PageServerLoad = async ({ params, locals: { supabase } }) => 
 		supabase
 			.from('tracks')
 			.select(
-				'id, band_id, title, description, updated_at, track_versions(version_number, duration_seconds, uploaded_by, created_at)'
+				'id, band_id, title, description, updated_at, track_versions(version_number, duration_seconds, uploaded_by, created_at, track_comments(count))'
 			)
 			.eq('band_id', params.id)
 			.order('updated_at', { ascending: false })
@@ -70,6 +71,11 @@ export const load: PageServerLoad = async ({ params, locals: { supabase } }) => 
 			description: t.description,
 			updated_at: t.updated_at,
 			versionCount: versions.length,
+			// Comments hang off a version, so a demo's count is every version's together
+			commentCount: versions.reduce(
+				(sum, version) => sum + (version.track_comments[0]?.count ?? 0),
+				0
+			),
 			latestVersion: latest
 		};
 	});

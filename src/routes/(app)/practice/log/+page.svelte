@@ -5,11 +5,13 @@
 	import { invalidateAll } from '$app/navigation';
 	import { navigating, page } from '$app/state';
 	import Digits from '#lib/components/ui/Digits.svelte';
+	import FreePlayName from '#lib/components/practice/FreePlayName.svelte';
 	import { amendJournal } from '#lib/components/practice/practiceTracker.svelte.js';
 	import LogBoard from '#lib/components/practice/log/LogBoard.svelte';
 	import MostPracticed from '#lib/components/practice/log/MostPracticed.svelte';
 	import StatusChip from '#lib/components/practice/StatusChip.svelte';
 	import {
+		KIND_TONES,
 		panel,
 		panelRows,
 		primaryButton,
@@ -18,6 +20,7 @@
 		sectionHeading
 	} from '#lib/components/practice/practiceStyles.js';
 	import { formatDuration } from '#lib/utils/duration.js';
+	import type { FreeLink } from '#lib/utils/freePlay.js';
 	import { TIME_ZONE_COOKIE } from '#lib/utils/gigDate.js';
 	import { KIND_NAMES, type LogKind } from '#lib/utils/practiceLog.js';
 	import { formatPracticeTime } from '#lib/utils/practiceTime.js';
@@ -52,10 +55,31 @@
 	let editing = $state<string | null>(null);
 	let removed = $state<string[]>([]);
 	let saving = $state(false);
+	/**
+	 * Names being put right, by item. Only for items with nothing behind them, such as
+	 * free play: the rest carry a copy of a title, which isn't the log's to change.
+	 */
+	let names = $state<Record<string, { label: string; link: FreeLink | null }>>({});
 
-	function edit(sessionId: string | null) {
+	const isUnlinked = (item: {
+		song_id: string | null;
+		exercise_id: string | null;
+		skill_id: string | null;
+	}) => !item.song_id && !item.exercise_id && !item.skill_id;
+
+	/** The item whose name field opens as a search, when Edit was reached by its Link */
+	let linkFirst = $state<string | null>(null);
+
+	function edit(sessionId: string | null, linkItemId: string | null = null) {
 		editing = sessionId;
+		linkFirst = linkItemId;
 		removed = [];
+		const session = data.sessions.find((s) => s.id === sessionId);
+		names = Object.fromEntries(
+			(session?.items ?? [])
+				.filter(isUnlinked)
+				.map((item) => [item.id, { label: item.label, link: null }])
+		);
 	}
 
 	const saveEdit: SubmitFunction = () => {
@@ -72,8 +96,11 @@
 		};
 	};
 
-	const smallButton =
-		'focus-live rounded-md px-2 py-1 text-xs font-medium text-surface-600 hover:bg-surface-100 dark:text-surface-300 dark:hover:bg-surface-700';
+	/** A row's own action: an edge and an icon, so it reads as a control and not as a caption */
+	const rowButton =
+		'focus-live inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-surface-300 font-medium text-surface-700 transition-colors duration-150 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700';
+	const linkIcon =
+		'M6.5 9.5a3 3 0 0 0 4.2 0l2.3-2.3a3 3 0 0 0-4.2-4.2l-.8.8M9.5 6.5a3 3 0 0 0-4.2 0L3 8.8A3 3 0 0 0 7.2 13l.8-.8';
 
 	const total = (items: { practice_seconds: number }[]) =>
 		items.reduce((sum, item) => sum + item.practice_seconds, 0);
@@ -174,8 +201,16 @@
 						: ''}"
 				>
 					{#each sessions as session (session.id)}
-						<li class="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-4 px-4 py-3.5">
-							<div>
+						{@const isEditing = editing === session.id}
+						{@const on = `${weekday(session.startedAt)}, ${monthDay(session.startedAt)}`}
+						<!-- On a phone the day and the total share a line and the items run under
+						     them. Wider, it's three columns: day, items, total and Edit. -->
+						<li
+							class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2.5 px-4 py-3.5 first:rounded-t-xl last:rounded-b-xl md:grid-cols-[4.5rem_minmax(0,1fr)_auto] md:gap-x-6 {isEditing
+								? 'bg-surface-100/60 dark:bg-surface-900/40'
+								: ''}"
+						>
+							<div class="col-start-1 row-start-1 flex items-baseline gap-2 md:block md:pt-1.5">
 								<p
 									class="font-display text-base leading-tight font-semibold text-surface-900 dark:text-surface-100"
 								>
@@ -184,45 +219,73 @@
 								<p class="text-xs text-surface-500 dark:text-surface-300">
 									{monthDay(session.startedAt)}
 								</p>
-								<p class="mt-1.5 text-sm font-semibold text-surface-800 dark:text-surface-100">
-									{formatPracticeTime(total(session.items))}
-								</p>
-								{#if editing !== session.id}
-									<button
-										type="button"
-										onclick={() => edit(session.id)}
-										aria-label="Edit time on {weekday(session.startedAt)}, {monthDay(
-											session.startedAt
-										)}"
-										class="{smallButton} mt-1 -ml-2"
-									>
-										Edit
-									</button>
-								{/if}
 							</div>
-							{#if editing === session.id}
-								<form method="POST" action="?/edit" use:enhance={saveEdit} class="min-w-0">
+
+							{#if isEditing}
+								<form
+									method="POST"
+									action="?/edit"
+									use:enhance={saveEdit}
+									aria-label="Edit session on {on}"
+									class="col-span-2 row-start-2 min-w-0 md:col-start-2 md:row-start-1"
+								>
 									<input type="hidden" name="session" value={session.id} />
 									<ul class="flex flex-col gap-2">
 										{#each session.items as item (item.id)}
 											{@const gone = removed.includes(item.id)}
-											<li class="flex min-h-9 items-center gap-2 text-sm">
-												<span
-													class="min-w-0 flex-1 truncate {gone
-														? 'text-surface-500 line-through dark:text-surface-300'
-														: 'text-surface-700 dark:text-surface-200'}"
-												>
-													{item.label}
-												</span>
+											{@const naming = gone ? undefined : names[item.id]}
+											<li
+												class="flex min-h-9 flex-wrap items-center justify-end gap-x-2.5 gap-y-2 text-sm"
+											>
+												{#if naming}
+													<!-- Wide enough to type in: on a phone the minutes drop to a line below -->
+													<div class="min-w-0 flex-1 basis-56">
+														<FreePlayName
+															bind:label={naming.label}
+															bind:link={naming.link}
+															name="Name of {item.label}"
+															compact
+															searchFirst={linkFirst === item.id}
+														/>
+														{#if naming.link}
+															<input
+																type="hidden"
+																name="link-{item.id}"
+																value="{naming.link.kind}:{naming.link.id}"
+															/>
+														{:else}
+															<input type="hidden" name="label-{item.id}" value={naming.label} />
+														{/if}
+													</div>
+												{:else}
+													<span class="flex min-w-0 flex-1 items-center gap-2.5">
+														<span
+															class="h-2.5 w-2.5 shrink-0 rounded-[3px] {gone
+																? 'bg-surface-300 dark:bg-surface-600'
+																: KIND_TONES[item.type]}"
+															aria-hidden="true"
+														></span>
+														<span
+															class="min-w-0 truncate {gone
+																? 'text-surface-500 line-through dark:text-surface-300'
+																: 'font-medium text-surface-900 dark:text-surface-100'}"
+														>
+															{item.label}
+														</span>
+													</span>
+												{/if}
 												{#if gone}
 													<!-- Not "remove": a field's name shadows the form's own method of that
 														     name, which is how Svelte takes the form off the page -->
 													<input type="hidden" name="removed" value={item.id} />
+													<span class="text-xs text-surface-500 dark:text-surface-300">
+														Goes when you save
+													</span>
 													<button
 														type="button"
 														onclick={() => (removed = removed.filter((id) => id !== item.id))}
 														aria-label="Keep {item.label}"
-														class="{smallButton} shrink-0"
+														class="{rowButton} h-9 px-2.5 text-sm"
 													>
 														Undo
 													</button>
@@ -251,8 +314,22 @@
 														type="button"
 														onclick={() => (removed = [...removed, item.id])}
 														aria-label="Remove {item.label}"
-														class="{smallButton} shrink-0"
+														class="focus-live inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-danger-600 hover:bg-danger-50 dark:text-danger-300 dark:hover:bg-danger-300/10"
 													>
+														<svg
+															viewBox="0 0 16 16"
+															class="h-3.5 w-3.5"
+															fill="none"
+															aria-hidden="true"
+														>
+															<path
+																d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M6.75 7v3.5M9.25 7v3.5"
+																stroke="currentColor"
+																stroke-width="1.3"
+																stroke-linecap="round"
+																stroke-linejoin="round"
+															/>
+														</svg>
 														Remove
 													</button>
 												{/if}
@@ -278,31 +355,106 @@
 									</div>
 								</form>
 							{:else}
-								<ul class="flex min-w-0 flex-col gap-1.5">
+								<ul
+									class="col-span-2 row-start-2 flex min-w-0 flex-col gap-1 md:col-span-1 md:col-start-2 md:row-start-1"
+								>
 									{#each session.items as item (item.id)}
 										{@const href = hrefFor(item)}
-										<li
-											class="flex items-baseline justify-between gap-3 text-sm text-surface-700 dark:text-surface-200"
-										>
+										<li class="flex min-h-9 items-center gap-2.5 text-sm">
+											<span
+												class="h-2.5 w-2.5 shrink-0 rounded-[3px] {KIND_TONES[item.type]}"
+												aria-hidden="true"
+											></span>
+											<span class="sr-only">{KIND_NAMES[item.type]}:</span>
 											{#if href}
+												<!-- The arrow is what says this one goes somewhere -->
 												<a
 													{href}
-													class="focus-live -my-3 min-w-0 truncate py-3 hover:underline md:my-0 md:py-0"
+													class="group focus-live -my-1.5 inline-flex min-w-0 items-center gap-1 py-1.5 font-medium text-surface-900 hover:text-accent-700 dark:text-surface-100 dark:hover:text-accent-300"
 												>
-													{item.label}
+													<span class="truncate">{item.label}</span>
+													<svg
+														viewBox="0 0 16 16"
+														class="h-3.5 w-3.5 shrink-0 text-surface-500 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-current motion-reduce:transition-none dark:text-surface-300"
+														fill="none"
+														aria-hidden="true"
+													>
+														<path
+															d="M6 3.5 10.5 8 6 12.5"
+															stroke="currentColor"
+															stroke-width="1.5"
+															stroke-linecap="round"
+															stroke-linejoin="round"
+														/>
+													</svg>
 												</a>
 											{:else}
-												<span class="min-w-0 truncate">{item.label}</span>
+												<span
+													class="min-w-0 truncate font-medium text-surface-900 dark:text-surface-100"
+												>
+													{item.label}
+												</span>
+												<!-- Nothing behind it yet: its time counts toward no song until it's linked -->
+												<button
+													type="button"
+													onclick={() => edit(session.id, item.id)}
+													aria-label="Link {item.label} to a song or technique"
+													class="{rowButton} h-7 px-2 text-xs"
+												>
+													<svg viewBox="0 0 16 16" class="h-3 w-3" fill="none" aria-hidden="true">
+														<path
+															d={linkIcon}
+															stroke="currentColor"
+															stroke-width="1.5"
+															stroke-linecap="round"
+														/>
+													</svg>
+													Link
+												</button>
 											{/if}
-											<span class="shrink-0 text-surface-500 dark:text-surface-300">
-												{#if item.run_seconds}
-													<span class="text-xs">timed {formatDuration(item.run_seconds)} ·</span>
-												{/if}
-												<Digits value={formatPracticeTime(item.practice_seconds)} />
-											</span>
+											{#if session.items.length > 1 || item.run_seconds}
+												<span class="ml-auto shrink-0 pl-2 text-surface-500 dark:text-surface-300">
+													{#if item.run_seconds}
+														<span class="text-xs">
+															timed {formatDuration(item.run_seconds)}{session.items.length > 1
+																? ' ·'
+																: ''}
+														</span>
+													{/if}
+													{#if session.items.length > 1}
+														<Digits value={formatPracticeTime(item.practice_seconds)} />
+													{/if}
+												</span>
+											{/if}
 										</li>
 									{/each}
 								</ul>
+
+								<div class="col-start-2 row-start-1 flex items-center gap-3 md:col-start-3">
+									<p
+										class="font-display text-base leading-none font-bold text-surface-900 dark:text-surface-100"
+									>
+										<span class="sr-only">Total </span><span
+											>{formatPracticeTime(total(session.items))}</span
+										>
+									</p>
+									<button
+										type="button"
+										onclick={() => edit(session.id)}
+										aria-label="Edit session on {on}"
+										class="{rowButton} h-9 px-3 text-sm"
+									>
+										<svg viewBox="0 0 16 16" class="h-3.5 w-3.5" fill="none" aria-hidden="true">
+											<path
+												d="M10.5 3 13 5.5 5.75 12.75 3 13l.25-2.75L10.5 3Z"
+												stroke="currentColor"
+												stroke-width="1.3"
+												stroke-linejoin="round"
+											/>
+										</svg>
+										Edit
+									</button>
+								</div>
 							{/if}
 						</li>
 					{/each}
