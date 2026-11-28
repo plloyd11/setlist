@@ -13,9 +13,15 @@ import { pathToFileURL } from 'node:url';
 
 const root = resolve('.svelte-kit/output/server');
 
+// Static files the server build carries a copy of. The function serves them and never
+// imports them, and one is an audio worklet (takeCapture.worklet.js), which only loads
+// in a worklet's own scope.
+const assets = join(root, '_app', 'immutable', 'assets');
+
 function chunks(directory) {
 	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(directory, entry.name);
+		if (path === assets) return [];
 		if (entry.isDirectory()) return chunks(path);
 		return /\.m?js$/.test(entry.name) ? [path] : [];
 	});

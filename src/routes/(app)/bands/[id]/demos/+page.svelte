@@ -239,6 +239,29 @@
 					<path d="M12 10v6M9 13h6" />
 				</svg>
 			</button>
+			<!-- Recording happens in Ideas, which is told where the take is headed -->
+			<a
+				href="/ideas?band={bandId}{currentFolderId ? `&folder=${currentFolderId}` : ''}"
+				class="focus-live flex items-center justify-center rounded-lg border border-surface-300 p-2 text-surface-600 hover:border-accent-400 hover:text-accent-600 dark:border-surface-600 dark:text-surface-300 dark:hover:border-accent-600 dark:hover:text-accent-400 pointer-coarse:h-11 pointer-coarse:w-11"
+				aria-label="Record an idea"
+				title="Record an idea"
+			>
+				<svg
+					xmlns="http://www.w3.org/2000/svg"
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<rect x="9" y="2" width="6" height="12" rx="3" />
+					<path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
+				</svg>
+			</a>
 			<button
 				onclick={() => (showUploadForm = !showUploadForm)}
 				class="flex items-center justify-center rounded-lg bg-accent-500 p-2 text-white shadow-sm hover:bg-accent-600 pointer-coarse:h-11 pointer-coarse:w-11"

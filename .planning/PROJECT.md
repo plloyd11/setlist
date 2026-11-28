@@ -57,7 +57,7 @@ Musicians can build a setlist from their songs and instantly see how long the se
 - Spotify/Apple Music integration — not needed for core loop
 - Real-time collaborative editing — share and view is enough
 - Chord charts / lyrics display — entire product domain (OnSong)
-- MIDI / audio *processing* (DAW-style editing, effects, mixing) — requires native app capabilities. **Note:** plain audio *sharing* (upload/playback/comment) was brought into scope in v1.3 as the band track workspace; this exclusion now covers only in-app audio editing.
+- MIDI / audio *processing* (DAW-style editing, effects, mixing) — requires native app capabilities. **Note:** plain audio *sharing* (upload/playback/comment) was brought into scope in v1.3 as the band track workspace; this exclusion now covers only in-app audio editing. One-take recording (Ideas: record, trim the ends, send to Demos) came into scope in November 2026, after the in-browser rig showed live input works without a native app; recording over a track, multitrack and mixing are still out.
 - Calendar / scheduling — different product domain
 - Social features / public profiles — setlist.fm owns this space
 - Payment / financial tracking — unrelated domain

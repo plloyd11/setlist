@@ -8,6 +8,9 @@
 		folderId = null,
 		supabase,
 		action = '?/upload',
+		source = null,
+		initialTitle = '',
+		uploadLabel,
 		onsuccess,
 		oncancel
 	}: {
@@ -16,11 +19,18 @@
 		folderId?: string | null;
 		supabase: SupabaseClient;
 		action?: string;
+		/** A file to send instead of a picked one: a take off the recorder */
+		source?: File | null;
+		/** What the title field starts as, for a new demo */
+		initialTitle?: string;
+		/** The button's wording, where "Upload demo" isn't what's happening */
+		uploadLabel?: string;
 		onsuccess?: (result: { trackId: string; versionNumber: number }) => void;
 		oncancel?: () => void;
 	} = $props();
 
-	let title = $state('');
+	// svelte-ignore state_referenced_locally
+	let title = $state(initialTitle);
 	let busy = $state(false);
 </script>
 
@@ -32,6 +42,7 @@
 			type="text"
 			bind:value={title}
 			placeholder="Demo title..."
+			aria-label="Demo title"
 			disabled={busy}
 			class="focus-live mb-3 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-2 text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100 dark:placeholder-surface-300"
 		/>
@@ -42,7 +53,8 @@
 		bucket="tracks"
 		makePath={(ext) => `bands/${bandId}/tracks/${crypto.randomUUID()}.${ext}`}
 		{action}
-		uploadLabel={trackId ? 'Upload new version' : 'Upload demo'}
+		{source}
+		uploadLabel={uploadLabel ?? (trackId ? 'Upload new version' : 'Upload demo')}
 		saveErrorLabel="Failed to save demo"
 		submitDisabled={!trackId && !title.trim()}
 		bind:busy

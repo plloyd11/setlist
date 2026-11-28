@@ -24,10 +24,12 @@
 			icon: 'M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664zM21 12a9 9 0 11-18 0 9 9 0 0118 0z'
 		},
 		{
-			// An amp head: the control strip over the grille
-			href: '/rig',
-			label: 'Rig',
-			icon: 'M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1z M3 10h18 M7 7.5h.01 M11 7.5h.01 M15 7.5h.01'
+			// Seven is all a phone has room for, so Ideas has the Rig's place here: a phone
+			// rarely has an interface plugged in, and it always has a microphone. The Rig is
+			// still reached from Ideas and from the practice screens.
+			href: '/ideas',
+			label: 'Ideas',
+			icon: 'M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z M5 11a7 7 0 0 0 14 0 M12 18v4'
 		},
 		{
 			href: '/bands',

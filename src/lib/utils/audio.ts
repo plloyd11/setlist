@@ -35,7 +35,11 @@ export async function extractAudioMetadata(file: File): Promise<AudioMetadata> {
 
 /** Max-abs downsample of channel 0 into PEAK_BUCKETS values normalized 0-1. */
 function computePeaks(buffer: AudioBuffer): number[] | null {
-	const samples = buffer.getChannelData(0);
+	return peaksOf(buffer.getChannelData(0));
+}
+
+/** The same, for samples that didn't come from a decoded file (a take off the recorder) */
+export function peaksOf(samples: Float32Array): number[] | null {
 	if (samples.length === 0) return null;
 
 	const buckets = Math.min(PEAK_BUCKETS, samples.length);

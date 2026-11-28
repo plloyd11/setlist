@@ -4,6 +4,7 @@
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Digits from '#lib/components/ui/Digits.svelte';
 	import Knob from '#lib/components/ui/Knob.svelte';
+	import RecordControl from '#lib/components/ideas/RecordControl.svelte';
 	import RigFilePicker from '#lib/components/practice/RigFilePicker.svelte';
 	import Tone3000Browse from '#lib/components/practice/Tone3000Browse.svelte';
 	import {
@@ -36,6 +37,7 @@
 		formatSampleRate,
 		MODE_LABELS
 	} from '#lib/utils/rigFormat.js';
+	import { recorder } from '#lib/utils/recorder.svelte.js';
 	import type { RigFile, RigFileKind } from '#lib/utils/rigStore.js';
 	import { safeInternalPath } from '#lib/utils/safeRedirect.js';
 	import { licenseLabel, tone3000Enabled } from '#lib/utils/tone3000.js';
@@ -71,6 +73,9 @@
 
 	// Opened from a practice screen, it knows the way back
 	let backHref = $derived(safeInternalPath(page.url.searchParams.get('from'), ''));
+
+	// Whose takes the Record unit keeps
+	let owner = $derived((page.data.user?.id as string | undefined) ?? '');
 
 	let nam = $derived(rig.settings.mode === 'nam');
 	let model = $derived(rig.models.find((file) => file.id === rig.settings.modelId));
@@ -165,6 +170,8 @@
 	const hint = 'text-xs text-surface-500 dark:text-surface-300';
 	const pickerLabel = 'mb-1 text-xs font-medium text-surface-600 dark:text-surface-300';
 	const muted = 'text-sm text-surface-600 dark:text-surface-300';
+	const textLink =
+		'focus-live rounded-sm font-medium text-surface-700 underline underline-offset-2 dark:text-surface-200';
 </script>
 
 <svelte:head>
@@ -547,6 +554,31 @@
 							format={formatLevel}
 							onchange={(v) => rig.setLevel(v)}
 						/>
+					</div>
+				</RigUnit>
+
+				<!-- The tape machine at the end of the chain: it takes the finished sound,
+				     before the headphone level, so turning yourself down doesn't turn the take down -->
+				<RigUnit title="Record" note="Keep an idea">
+					<div class="flex flex-wrap items-center gap-x-6 gap-y-3">
+						<RecordControl source="rig" {owner} disabled={!rig.monitoring || !owner} />
+						<p class="min-w-0 flex-1 basis-56 {hint}" aria-live="polite" data-testid="rig-take">
+							{#if recorder.error}
+								<span class="text-danger-700 dark:text-danger-300">{recorder.error}</span>
+							{:else if recorder.note}
+								{recorder.note}
+							{:else if recorder.recording}
+								Recording what you hear, amp and cab included.
+							{:else if recorder.last}
+								Kept as {recorder.last.name}.
+								<a href="/ideas" class={textLink}>Open Ideas</a> to hear it back and send it to a band.
+							{:else if !rig.monitoring}
+								Turn Monitor on to record what you play.
+							{:else}
+								Records what you hear, amp and cab included. Takes are kept in
+								<a href="/ideas" class={textLink}>Ideas</a>.
+							{/if}
+						</p>
 					</div>
 				</RigUnit>
 

@@ -684,6 +684,11 @@
 					Click anywhere on the waveform to leave a comment pinned to that exact moment: "chorus
 					drags here" lands at 1:42, not in a text thread.
 				</p>
+				<p>
+					Got a riff and nothing to upload? Record an idea, the microphone button on a band's Demos,
+					takes one from a mic or straight off your rig. It stays on your device until you trim it
+					and send it to the band.
+				</p>
 				<figure class="rounded-lg bg-surface-100/70 p-3 dark:bg-surface-950/40">
 					<div aria-hidden="true">
 						<div class="relative pb-2">

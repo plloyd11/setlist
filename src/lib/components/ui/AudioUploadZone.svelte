@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { SupabaseClient } from '@supabase/supabase-js';
 	import ProgressBar from '#lib/components/ui/ProgressBar.svelte';
 	import { extractAudioMetadata } from '#lib/utils/audio.js';
@@ -29,6 +29,7 @@
 		dense = false,
 		compact = false,
 		prompt,
+		source = null,
 		busy = $bindable(false),
 		fields,
 		details,
@@ -52,6 +53,10 @@
 		compact?: boolean;
 		/** The add row's wording, when the default doesn't fit */
 		prompt?: string;
+		/** A file handed over instead of picked, such as a take off the recorder. The
+		 * parent shows what it is, so the zone draws no picker: only progress and the
+		 * buttons. Not for `compact`. */
+		source?: File | null;
 		/** Bindable: true while analyzing/uploading/saving — parents use it to
 		 * guard closes and disable their own inputs */
 		busy?: boolean;
@@ -93,6 +98,14 @@
 
 	$effect(() => {
 		busy = phase !== 'idle';
+	});
+
+	// A handed-over file stands in for a pick, and a new one replaces the last
+	$effect(() => {
+		const handed = source;
+		untrack(() => {
+			if (handed && phase === 'idle') selectFile(handed);
+		});
 	});
 
 	function selectFile(f: File) {
@@ -447,60 +460,63 @@
 		{/if}
 	</div>
 {:else}
-	<div
-		role="button"
-		tabindex="0"
-		aria-label="Choose an audio file"
-		class="focus-live relative flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed transition-colors {dense
-			? 'min-h-[80px]'
-			: 'min-h-[100px]'}
+	{#if !source}
+		<div
+			role="button"
+			tabindex="0"
+			aria-label="Choose an audio file"
+			class="focus-live relative flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed transition-colors {dense
+				? 'min-h-[80px]'
+				: 'min-h-[100px]'}
 			{dragging
-			? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-900/20'
-			: 'border-surface-300 bg-surface-50 hover:border-accent-400 dark:border-surface-600 dark:bg-surface-800/50 dark:hover:border-accent-600'}"
-		onclick={openPicker}
-		onkeydown={handleZoneKeydown}
-		ondrop={handleDrop}
-		ondragover={handleDragOver}
-		ondragleave={() => (dragging = false)}
-	>
-		<div class="flex flex-col items-center text-center {dense ? 'gap-1 p-3' : 'gap-2 p-4'}">
-			{#if file}
-				<span class="text-sm font-medium text-surface-700 dark:text-surface-300">{file.name}</span>
-				<span class="text-xs text-surface-500 dark:text-surface-300">
-					{(file.size / (1024 * 1024)).toFixed(1)}MB
-					{#if durationSeconds}&middot; {formatDuration(Math.round(durationSeconds))}{/if}
-					{#if needsCompression(file)}&middot; compresses to MP3 on upload{/if}
-				</span>
-			{:else}
-				{#if !dense}
-					<svg
-						class="h-8 w-8 text-surface-400 dark:text-surface-300"
-						fill="none"
-						viewBox="0 0 24 24"
-						stroke="currentColor"
-						stroke-width="1.5"
+				? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-900/20'
+				: 'border-surface-300 bg-surface-50 hover:border-accent-400 dark:border-surface-600 dark:bg-surface-800/50 dark:hover:border-accent-600'}"
+			onclick={openPicker}
+			onkeydown={handleZoneKeydown}
+			ondrop={handleDrop}
+			ondragover={handleDragOver}
+			ondragleave={() => (dragging = false)}
+		>
+			<div class="flex flex-col items-center text-center {dense ? 'gap-1 p-3' : 'gap-2 p-4'}">
+				{#if file}
+					<span class="text-sm font-medium text-surface-700 dark:text-surface-300">{file.name}</span
 					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"
-						/>
-					</svg>
+					<span class="text-xs text-surface-500 dark:text-surface-300">
+						{(file.size / (1024 * 1024)).toFixed(1)}MB
+						{#if durationSeconds}&middot; {formatDuration(Math.round(durationSeconds))}{/if}
+						{#if needsCompression(file)}&middot; compresses to MP3 on upload{/if}
+					</span>
+				{:else}
+					{#if !dense}
+						<svg
+							class="h-8 w-8 text-surface-400 dark:text-surface-300"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke="currentColor"
+							stroke-width="1.5"
+						>
+							<path
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"
+							/>
+						</svg>
+					{/if}
+					<span class="text-sm text-surface-500 dark:text-surface-300">
+						Click or drag to choose an audio file
+					</span>
+					<span class="text-xs text-surface-500 dark:text-surface-300">
+						MP3, M4A, WAV, FLAC, OGG, AAC, or AIFF (up to 250MB; big files compress to MP3)
+					</span>
 				{/if}
-				<span class="text-sm text-surface-500 dark:text-surface-300">
-					Click or drag to choose an audio file
-				</span>
-				<span class="text-xs text-surface-500 dark:text-surface-300">
-					MP3, M4A, WAV, FLAC, OGG, AAC, or AIFF (up to 250MB; big files compress to MP3)
-				</span>
-			{/if}
+			</div>
 		</div>
-	</div>
+	{/if}
 
 	{@render status()}
 	{@render messages()}
 
-	<div class="mt-3 flex items-center gap-2">
+	<div class="{source ? '' : 'mt-3'} flex items-center gap-2">
 		<button
 			type="button"
 			onclick={startUpload}

@@ -317,6 +317,11 @@ type Graph = {
 	convolvers: [ConvolverNode | null, ConvolverNode | null];
 	/** Each IR's share of the blend */
 	irGains: [GainNode, GainNode];
+	/**
+	 * The finished sound, before the headphone level and the limiter: where a take is
+	 * recorded from, so turning the headphones down doesn't turn the take down
+	 */
+	post: GainNode;
 	level: GainNode;
 	limiter: DynamicsCompressorNode;
 	/** What reaches the headphones, after the limiter */
@@ -338,6 +343,7 @@ function buildGraph(
 	const lowCut = ctx.createBiquadFilter();
 	const highCut = ctx.createBiquadFilter();
 	const irGains: [GainNode, GainNode] = [ctx.createGain(), ctx.createGain()];
+	const post = ctx.createGain();
 	const level = ctx.createGain();
 	const limiter = ctx.createDynamicsCompressor();
 	const outAnalyser = ctx.createAnalyser();
@@ -361,7 +367,8 @@ function buildGraph(
 	input.connect(analyser);
 	input.connect(ampOut);
 	ampOut.connect(lowCut).connect(highCut);
-	for (const gain of irGains) gain.connect(level);
+	for (const gain of irGains) gain.connect(post);
+	post.connect(level);
 	level.connect(limiter).connect(ctx.destination);
 	limiter.connect(outAnalyser);
 
@@ -377,6 +384,7 @@ function buildGraph(
 		highCut,
 		convolvers: [null, null],
 		irGains,
+		post,
 		level,
 		limiter,
 		outAnalyser,
@@ -436,6 +444,8 @@ class Rig {
 	#lastLatency = 0;
 	/** Bumped by every open and stop, so a slow open that's been overtaken backs out */
 	#openSeq = 0;
+	/** Told when the running context is about to close: see tap() */
+	#closing = new Set<() => void>();
 	#cloud: RigCloud | null = null;
 	/** The account whose IRs are synced here; for the UI, which can't see #cloud */
 	#account = $state<string | null>(null);
@@ -610,6 +620,22 @@ class Rig {
 	/** For the practice clock: sound coming in means someone's playing */
 	isPlaying(): boolean {
 		return this.monitoring && performance.now() - this.#lastAttack < PLAYING_HOLD_MS;
+	}
+
+	/**
+	 * For the recorder: the rig's finished sound, in the context it's running in. The
+	 * context is closed and made again whenever the input or the buffer changes, and
+	 * anything connected to it goes with it, so `onclose` is called just before.
+	 * Null while the rig is off.
+	 */
+	tap(onclose: () => void): { context: AudioContext; node: AudioNode; release: () => void } | null {
+		if (!this.monitoring || !this.#ctx || !this.#graph) return null;
+		this.#closing.add(onclose);
+		return {
+			context: this.#ctx,
+			node: this.#graph.post,
+			release: () => this.#closing.delete(onclose)
+		};
 	}
 
 	/** Ask once for input access, so the browser will name the inputs */
@@ -1131,6 +1157,10 @@ class Rig {
 	}
 
 	#teardown() {
+		// A take in progress ends here, with what it has
+		const closing = [...this.#closing];
+		this.#closing.clear();
+		for (const onclose of closing) onclose();
 		cancelAnimationFrame(this.#raf);
 		this.#stream?.getTracks().forEach((track) => track.stop());
 		// Closing the context ends the model's worklet with it
@@ -1257,7 +1287,7 @@ class Rig {
 			graph.highCut.connect(convolver).connect(graph.irGains[slot]);
 			graph.convolvers[slot] = convolver;
 		});
-		if (!buffers[0] && !buffers[1]) graph.highCut.connect(graph.level);
+		if (!buffers[0] && !buffers[1]) graph.highCut.connect(graph.post);
 		this.#applyBlend();
 	}
 
