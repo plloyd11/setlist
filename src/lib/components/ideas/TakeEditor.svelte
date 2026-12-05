@@ -3,6 +3,7 @@
 	import type { SupabaseClient } from '@supabase/supabase-js';
 	import TrackUploadForm from '#lib/components/tracks/TrackUploadForm.svelte';
 	import WaveformPlayer from '#lib/components/tracks/WaveformPlayer.svelte';
+	import Knob from '#lib/components/ui/Knob.svelte';
 	import {
 		fieldLabel,
 		primaryButton,
@@ -49,6 +50,8 @@
 	} = $props();
 
 	const LAST_BAND_KEY = 'ideas:band:v1';
+	/** How loud takes play back here: one setting for them all, kept in this browser */
+	const VOLUME_KEY = 'ideas:take-volume:v1';
 
 	let pcm = $state.raw<Int16Array<ArrayBuffer> | null>(null);
 	let url = $state<string | null>(null);
@@ -59,6 +62,7 @@
 	let trim = $state<TakeRange | null>(take.trim);
 	let sending = $state(false);
 	let chosenBand = $state('');
+	let volume = $state(1);
 
 	let seconds = $derived(takeSeconds(take));
 	let band = $derived(bands.find((each) => each.id === chosenBand) ?? null);
@@ -88,6 +92,9 @@
 			.catch(() => {
 				if (!gone) missing = true;
 			});
+
+		const heard = Number(localStorage.getItem(VOLUME_KEY) ?? '1');
+		if (Number.isFinite(heard)) volume = Math.min(1, Math.max(0, heard));
 
 		const remembered = localStorage.getItem(LAST_BAND_KEY);
 		chosenBand =
@@ -134,6 +141,17 @@
 		setTrim({ start, end: at });
 	}
 
+	/** Only how it plays here: a sent or saved copy is the take as recorded */
+	function setVolume(next: number) {
+		volume = next;
+		player?.setVolume(next);
+		try {
+			localStorage.setItem(VOLUME_KEY, String(next));
+		} catch {
+			// Blocked storage: it still holds for this visit
+		}
+	}
+
 	function download() {
 		if (!file) return;
 		const href = URL.createObjectURL(file);
@@ -177,10 +195,20 @@
 			bare
 			onready={() => {
 				ready = true;
+				player?.setVolume(volume);
 				if (trim) player?.setLoop(trim);
 			}}
 			onregionchange={handleRegion}
-		/>
+		>
+			{#snippet controls()}
+				<Knob
+					value={volume}
+					label="Volume"
+					format={(v) => `${Math.round(v * 100)}%`}
+					onchange={setVolume}
+				/>
+			{/snippet}
+		</WaveformPlayer>
 
 		<div
 			role="group"

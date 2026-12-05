@@ -46,9 +46,11 @@
 				class="{secondaryButton} flex w-full items-center justify-center gap-2"
 				aria-label="Browse TONE3000 for {kind === 'nam'
 					? 'amps'
-					: slot === 1
-						? 'a second cab IR'
-						: 'cab IRs'}"
+					: kind === 'pedal'
+						? 'pedals'
+						: slot === 1
+							? 'a second cab IR'
+							: 'cab IRs'}"
 				onclick={() => tone3000.browse(kind, slot)}
 			>
 				Browse
@@ -60,7 +62,7 @@
 			>
 				<p class={muted} aria-live="polite">
 					{status === 'choosing'
-						? `Pick ${kind === 'nam' ? 'an amp' : 'a cab'} in the TONE3000 window.`
+						? `Pick ${kind === 'nam' ? 'an amp' : kind === 'pedal' ? 'a pedal' : 'a cab'} in the TONE3000 window.`
 						: 'Loading from TONE3000…'}
 				</p>
 				<button type="button" class="{link} shrink-0 text-xs" onclick={() => tone3000.close()}>
@@ -131,7 +133,7 @@
 
 				{#if tone3000.models.length === 0}
 					<p class="border-t border-surface-200 px-2.5 py-2 {muted} dark:border-surface-700">
-						This tone has no {kind === 'nam' ? 'A2 captures' : 'IRs'} to add.
+						This tone has no {kind === 'ir' ? 'IRs' : 'A2 captures'} to add.
 					</p>
 				{:else}
 					<ul
@@ -214,7 +216,7 @@
 				>
 					<span>
 						{tone3000.models.length}
-						{kind === 'nam'
+						{kind !== 'ir'
 							? tone3000.models.length === 1
 								? 'capture'
 								: 'captures'

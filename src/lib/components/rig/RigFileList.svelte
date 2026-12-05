@@ -32,7 +32,8 @@
 	let models = $derived(kind === 'models');
 	let files = $derived(models ? rig.models : rig.irs);
 	let nam = $derived(rig.settings.mode === 'nam');
-	let title = $derived(models ? 'Amp models' : 'Cab IRs');
+	// Amps and pedals both: a capture is a capture, and either can go in either slot
+	let title = $derived(models ? 'NAM models' : 'Cab IRs');
 	let totalBytes = $derived(files.reduce((sum, file) => sum + file.size, 0));
 
 	let editing = $state<string | null>(null);
@@ -41,7 +42,8 @@
 
 	/** Chosen for the mode that's on */
 	function inUse(file: RigFile): boolean {
-		if (models) return nam && rig.settings.modelId === file.id;
+		if (models)
+			return nam && (rig.settings.modelId === file.id || rig.settings.pedalId === file.id);
 		return rig.setup.irId === file.id || rig.setup.irId2 === file.id;
 	}
 
@@ -50,6 +52,7 @@
 		const notes: string[] = [];
 		if (models) {
 			if (!nam && rig.settings.modelId === file.id) notes.push("NAM's amp");
+			if (!nam && rig.settings.pedalId === file.id) notes.push("NAM's pedal");
 		} else {
 			const other = nam ? 'amp' : 'nam';
 			const { irId, irId2 } = rig.settings.setups[other];
@@ -57,7 +60,7 @@
 		}
 		const rigs = rig.presets.filter((preset) =>
 			models
-				? preset.modelId === file.id
+				? preset.modelId === file.id || preset.pedalId === file.id
 				: preset.setup.irId === file.id || preset.setup.irId2 === file.id
 		).length;
 		if (rigs > 0) notes.push(rigs === 1 ? '1 saved rig' : `${rigs} saved rigs`);
@@ -260,7 +263,7 @@
 			type="file"
 			multiple
 			accept={models ? '.nam' : '.wav,audio/wav,audio/x-wav'}
-			aria-label="Add {models ? 'amp models' : 'cab IRs'}"
+			aria-label="Add {models ? 'NAM models' : 'cab IRs'}"
 			class="hidden"
 			onchange={picked}
 		/>

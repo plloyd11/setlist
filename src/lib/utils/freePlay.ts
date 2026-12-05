@@ -29,9 +29,14 @@ export function newFreeTimer(now: number): FreeTimer {
 	};
 }
 
+/** Where a musician's timer is kept, which is also how another tab's change is recognised */
+export function freeTimerKey(userId: string): string {
+	return STORE_PREFIX + userId;
+}
+
 export function loadFreeTimer(userId: string): FreeTimer | null {
 	try {
-		const raw = JSON.parse(localStorage.getItem(STORE_PREFIX + userId) ?? 'null');
+		const raw = JSON.parse(localStorage.getItem(freeTimerKey(userId)) ?? 'null');
 		if (
 			raw &&
 			typeof raw.sessionId === 'string' &&
@@ -49,8 +54,8 @@ export function loadFreeTimer(userId: string): FreeTimer | null {
 
 export function saveFreeTimer(userId: string, timer: FreeTimer | null) {
 	try {
-		if (timer) localStorage.setItem(STORE_PREFIX + userId, JSON.stringify(timer));
-		else localStorage.removeItem(STORE_PREFIX + userId);
+		if (timer) localStorage.setItem(freeTimerKey(userId), JSON.stringify(timer));
+		else localStorage.removeItem(freeTimerKey(userId));
 	} catch {
 		// Blocked storage: the timer still runs until this page goes
 	}
@@ -59,6 +64,15 @@ export function saveFreeTimer(userId: string, timer: FreeTimer | null) {
 /** Seconds on a timer, running or stopped. A clock set back mid-run reads as nothing. */
 export function freeSeconds(timer: FreeTimer, now: number): number {
 	return Math.max(0, Math.floor(((timer.stoppedAt ?? now) - timer.startedAt) / 1000));
+}
+
+/** A timer's reading. Free play runs long, so past an hour it turns to h:mm:ss. */
+export function freeReading(total: number): string {
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const h = Math.floor(total / 3600);
+	const m = Math.floor((total % 3600) / 60);
+	const s = total % 60;
+	return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
 /** What a stopped timer offers to log: whole minutes, and at least the one that counts */

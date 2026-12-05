@@ -189,7 +189,7 @@ test.describe('Rig page', () => {
 				page.getByRole('region', { name: 'Saved rigs' }).getByRole('listitem')
 			).toHaveCount(1);
 			await expect(
-				page.getByRole('region', { name: 'Amp models' }).getByRole('listitem')
+				page.getByRole('region', { name: 'NAM models' }).getByRole('listitem')
 			).toHaveCount(1);
 		} finally {
 			await safeDelete('songs', song.id);
@@ -237,7 +237,7 @@ test.describe('Rig page', () => {
 				);
 			}
 		}, dropped);
-		const models = page.getByRole('region', { name: 'Amp models' });
+		const models = page.getByRole('region', { name: 'NAM models' });
 		await expect(models.getByRole('listitem')).toHaveCount(1);
 		await expect(models.getByRole('listitem')).toContainText('Dropped Plexi');
 
@@ -754,6 +754,76 @@ test.describe('Rig page', () => {
 			'aria-valuetext',
 			'40%'
 		);
+	});
+
+	test('puts a pedal in front of the NAM amp, with a footswitch and Boost', async ({ page }) => {
+		await page.goto('/rig');
+		await chooseInput(page);
+		const rig = board(page);
+		const pedalUnit = rig.getByRole('group', { name: 'Pedal', exact: true });
+
+		// A real amp's pedals are real ones: the unit is NAM's, and so is Master
+		await expect(pedalUnit).toHaveCount(0);
+		const master = rig.getByRole('slider', { name: 'Master' });
+		await expect(master).toHaveCount(0);
+		await rig.getByRole('button', { name: 'NAM', exact: true }).click();
+		await master.focus();
+		await page.keyboard.press('ArrowUp');
+		await expect(master).toHaveAttribute('aria-valuetext', '+0.5 dB');
+		const footswitch = pedalUnit.getByRole('button', { name: 'Pedal on' });
+		const boost = pedalUnit.getByRole('slider', { name: 'Boost' });
+		await expect(footswitch).toBeDisabled();
+		await expect(boost).toHaveAttribute('aria-disabled', 'true');
+
+		// Choosing a capture steps on it
+		await pedalUnit.getByLabel('Pedal file').setInputFiles({
+			name: 'Klone.nam',
+			mimeType: 'application/octet-stream',
+			buffer: readFileSync(MODEL_FIXTURE)
+		});
+		const pedal = pedalUnit.getByRole('combobox', { name: 'Pedal', exact: true });
+		await expect(pedal.locator('option:checked')).toHaveText('Klone');
+		await expect(footswitch).toHaveAttribute('aria-pressed', 'true');
+		await boost.focus();
+		await page.keyboard.press('ArrowUp');
+		await expect(boost).toHaveAttribute('aria-valuetext', '+0.5 dB');
+
+		// Live through it, with no amp yet
+		await rig.getByRole('button', { name: 'Monitor' }).click();
+		const status = rig.getByTestId('rig-status');
+		await expect(status).toHaveText('Live, through the pedal with no amp model.', {
+			timeout: 10_000
+		});
+
+		// Off, it's out of the chain and Boost waits for it; a saved rig keeps both
+		await footswitch.click();
+		await expect(footswitch).toHaveAttribute('aria-pressed', 'false');
+		await expect(boost).toHaveAttribute('aria-disabled', 'true');
+		await expect(status).toHaveText("Live, with no amp model: that's your guitar dry.");
+		const saved = page.getByRole('region', { name: 'Saved rigs' });
+		await saved.getByLabel("Save what's dialed in").fill('Bypassed');
+		await saved.getByRole('button', { name: 'Save', exact: true }).click();
+		const bypassed = saved.getByRole('button', { name: 'Load Bypassed' });
+		await expect(bypassed).toContainText('NAM · Klone (off) · No amp model · No IR');
+		await footswitch.click();
+		await expect(bypassed).toHaveAttribute('aria-pressed', 'false');
+		await master.focus();
+		await page.keyboard.press('ArrowUp');
+		await bypassed.click();
+		await expect(footswitch).toHaveAttribute('aria-pressed', 'false');
+		await expect(boost).toHaveAttribute('aria-valuetext', '+0.5 dB');
+		await expect(master).toHaveAttribute('aria-valuetext', '+0.5 dB');
+
+		// Removing the capture takes it off the board and out of the saved rig
+		const models = page.getByRole('region', { name: 'NAM models' });
+		const klone = models.getByRole('listitem').filter({ hasText: 'Klone' });
+		await expect(klone).toContainText('In use');
+		await expect(klone).toContainText('1 saved rig');
+		await klone.getByRole('button', { name: 'Remove Klone' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+		await expect(pedal).toHaveValue('');
+		await expect(footswitch).toBeDisabled();
+		await expect(bypassed).toContainText('NAM · No amp model · No IR');
 	});
 
 	test('keeps at most 24 saved rigs, and still lets one be saved over', async ({ page }) => {

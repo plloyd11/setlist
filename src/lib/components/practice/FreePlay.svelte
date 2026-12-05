@@ -2,16 +2,16 @@
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import Digits from '#lib/components/ui/Digits.svelte';
+	import { freePlay } from '#lib/stores/freePlay.svelte.js';
 	import {
 		DEFAULT_FREE_LABEL,
 		MAX_FREE_MINUTES,
 		dayKey,
+		freeReading,
 		freeSeconds,
-		loadFreeTimer,
 		logFreePlay,
 		minutesToOffer,
 		newFreeTimer,
-		saveFreeTimer,
 		startOfAddedTime,
 		type FreeLink,
 		type FreeTimer
@@ -33,10 +33,13 @@
 	 * can be put right before they're logged. It goes under a name, or against a song or
 	 * technique picked with an @. After that it's a session like any other, and the Log's
 	 * Edit corrects it.
+	 *
+	 * The timer itself is the app's (stores/freePlay), so a chip can show it on every
+	 * other page while it runs.
 	 */
 	let { userId }: { userId: string } = $props();
 
-	let timer = $state<FreeTimer | null>(null);
+	let timer = $derived(freePlay.timer);
 	/** Adding time by hand, with no timer behind it */
 	let adding = $state<{ sessionId: string; itemId: string } | null>(null);
 	let now = $state(Date.now());
@@ -58,9 +61,11 @@
 
 	// The timer lives in this browser, so it can only be picked up after hydration
 	onMount(() => {
-		timer = loadFreeTimer(userId);
+		freePlay.connect(userId);
+		freePlay.panels++;
 		now = Date.now();
 		if (timer && timer.stoppedAt !== null) minutes = minutesToOffer(freeSeconds(timer, now));
+		return () => freePlay.panels--;
 	});
 
 	$effect(() => {
@@ -70,8 +75,7 @@
 	});
 
 	function keep(next: FreeTimer | null) {
-		timer = next;
-		saveFreeTimer(userId, next);
+		freePlay.set(next);
 	}
 
 	function start() {
@@ -162,20 +166,11 @@
 		void invalidateAll();
 	}
 
-	/** Free play runs long: past an hour the reading turns to h:mm:ss */
-	function reading(total: number): string {
-		const pad = (n: number) => String(n).padStart(2, '0');
-		const h = Math.floor(total / 3600);
-		const m = Math.floor((total % 3600) / 60);
-		const s = total % 60;
-		return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-	}
-
 	const clockTime = (ms: number) =>
 		new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 </script>
 
-<section aria-label="Free play" class="{panel} px-4 py-3.5">
+<section id="free-play" aria-label="Free play" class="{panel} px-4 py-3.5">
 	<div class="flex items-end justify-between gap-3">
 		<div>
 			<h2 class={microLabel}>Free play</h2>
@@ -188,7 +183,7 @@
 						? 'text-accent-600 dark:text-accent-hot'
 						: 'text-surface-500 dark:text-surface-300'}"
 				>
-					<span class="sr-only">Timed </span><Digits value={reading(seconds)} />
+					<span class="sr-only">Timed </span><Digits value={freeReading(seconds)} />
 				</p>
 			{/if}
 		</div>

@@ -2,16 +2,18 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import Knob from '#lib/components/ui/Knob.svelte';
+	import PedalSwitch from '#lib/components/rig/PedalSwitch.svelte';
 	import RigFilePicker from './RigFilePicker.svelte';
 	import Tone3000Browse from './Tone3000Browse.svelte';
 	import { microLabel, panel, secondaryButton } from './practiceStyles.js';
 	import type { RigFile } from '#lib/utils/rigStore.js';
-	import { licenseLabel, tone3000Enabled } from '#lib/utils/tone3000.js';
+	import { licenseLabel, tone3000Enabled, type T3kKind } from '#lib/utils/tone3000.js';
 	import { tone3000 } from '#lib/utils/tone3000Browser.svelte.js';
 	import {
 		HIGH_CUT,
 		INPUT_DB,
 		LOW_CUT,
+		MASTER_DB,
 		rig,
 		type IrSlot,
 		type RigBuffer,
@@ -40,9 +42,17 @@
 	let clipping = $derived(rig.peakDb > -1);
 	let nam = $derived(rig.settings.mode === 'nam');
 	let model = $derived(rig.models.find((file) => file.id === rig.settings.modelId));
+	let pedal = $derived(rig.models.find((file) => file.id === rig.settings.pedalId));
 	let ir = $derived(rig.irs.find((file) => file.id === rig.setup.irId));
 	let ir2 = $derived(rig.irs.find((file) => file.id === rig.setup.irId2));
 	let blending = $derived(!!ir && !!ir2);
+	// NAM's Master and the blend join the row when they're in play; six go in two rows
+	let knobs = $derived(4 + (nam ? 1 : 0) + (blending ? 1 : 0));
+	const KNOB_ROWS: Record<number, string> = {
+		4: 'grid-cols-4 gap-1',
+		5: 'grid-cols-5',
+		6: 'grid-cols-3 gap-y-3'
+	};
 
 	const selectClass =
 		'focus-live min-h-11 min-w-0 rounded-lg border border-surface-300 bg-surface-50 px-2 text-sm text-surface-900 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100';
@@ -54,7 +64,7 @@
 
 <!-- Where a TONE3000 file came from stays with it, as their terms ask. Left out while
      that picker's TONE3000 card is open, since the card says the same. -->
-{#snippet credit(file: RigFile | undefined, kind: 'nam' | 'ir', slot: IrSlot = 0)}
+{#snippet credit(file: RigFile | undefined, kind: T3kKind, slot: IrSlot = 0)}
 	{#if file?.source && !(tone3000.kind === kind && tone3000.slot === slot)}
 		<p class={hint}>
 			By {file.source.creator} · {licenseLabel(file.source.license)} ·
@@ -198,8 +208,7 @@
 			></div>
 		</div>
 
-		<!-- A fifth knob, the blend, joins the row once two IRs are in -->
-		<div class="mt-4 grid justify-items-center {blending ? 'grid-cols-5' : 'grid-cols-4 gap-1'}">
+		<div class="mt-4 grid justify-items-center {KNOB_ROWS[knobs]}">
 			<Knob
 				value={rig.setup.inputDb}
 				min={INPUT_DB.min}
@@ -227,6 +236,17 @@
 				format={formatHighCut}
 				onchange={(v) => rig.setHighCut(v)}
 			/>
+			{#if nam}
+				<Knob
+					value={rig.setup.masterDb}
+					min={MASTER_DB.min}
+					max={MASTER_DB.max}
+					step={0.5}
+					label="Master"
+					format={formatDb}
+					onchange={(v) => rig.setMasterDb(v)}
+				/>
+			{/if}
 			<Knob
 				value={rig.setup.level}
 				step={0.01}
@@ -245,8 +265,23 @@
 			{/if}
 		</div>
 
+		{#if nam && pedal}
+			<!-- A pedal is set up on the Rig page. Here it's the footswitch. -->
+			<div class="mt-4 flex items-center gap-2">
+				<p class="min-w-0 flex-1 truncate text-sm text-surface-800 dark:text-surface-100">
+					<span class={microLabel}>Pedal</span>
+					<span class="ml-1">{pedal.name}</span>
+				</p>
+				<PedalSwitch disabled={rig.pedalLoading} />
+			</div>
+			<!-- Made at the same rate as the amp, the amp's note says it for both -->
+			{#if rig.pedalNote && rig.pedalNote !== rig.modelNote}
+				<p class="mt-1.5 text-xs text-danger-700 dark:text-danger-300">{rig.pedalNote}</p>
+			{/if}
+		{/if}
+
 		{#if nam}
-			<div class="mt-4">
+			<div class={pedal ? 'mt-2' : 'mt-4'}>
 				<RigFilePicker
 					id="rig-model"
 					label="Amp model"

@@ -34,6 +34,8 @@
 	function summary(preset: RigPreset): string {
 		const parts: string[] = [MODE_LABELS[preset.mode]];
 		if (preset.mode === 'nam') {
+			const pedal = rig.models.find((file) => file.id === preset.pedalId)?.name;
+			if (pedal) parts.push(preset.pedalOn ? pedal : `${pedal} (off)`);
 			parts.push(rig.models.find((file) => file.id === preset.modelId)?.name ?? 'No amp model');
 		}
 		const irs = [preset.setup.irId, preset.setup.irId2]

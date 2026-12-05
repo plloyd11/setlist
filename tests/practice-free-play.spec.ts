@@ -261,6 +261,55 @@ test.describe('Free play', () => {
 		}
 	});
 
+	test('a timer shows on every other page, and leads back to Today to log it', async ({
+		page,
+		testUser
+	}) => {
+		const key = `practice:free-play:v1:${testUser.id}`;
+		const song = await createSong(page, testUser.id, { title: 'Free Play Chip Song' });
+		try {
+			await page.goto('/practice');
+			const panel = page.getByRole('region', { name: 'Free play' });
+			const chip = page.getByTestId('free-play-indicator');
+			await panel.getByRole('button', { name: 'Start timer' }).click();
+			// Its own panel says it all here
+			await expect(chip).toHaveCount(0);
+
+			// Elsewhere it's in sight, counting from when it started
+			await page
+				.getByRole('navigation', { name: 'Main' })
+				.getByRole('link', { name: 'Songs' })
+				.click();
+			await expect(page).toHaveURL(/\/songs$/);
+			await expect(chip).toHaveText(/Free play\s*0:0\d/);
+			await page.evaluate((storeKey) => {
+				const timer = JSON.parse(localStorage.getItem(storeKey)!);
+				timer.startedAt -= 12 * 60 * 1000;
+				localStorage.setItem(storeKey, JSON.stringify(timer));
+			}, key);
+			await page.reload();
+			await expect(chip).toHaveText(/Free play\s*12:0\d/);
+
+			// A shed screen fits the window, so it goes in the header by the practice clock
+			await page.goto(`/songs/${song.id}/practice`);
+			await expect(chip).toHaveText(/12:0\d\s*Free play/);
+			await expect(page.getByTestId('practice-clock')).toBeVisible();
+
+			// Stopped, it waits to be logged, and the way back opens the form
+			await page.goto('/practice');
+			await panel.getByRole('button', { name: 'Stop timer' }).click();
+			await page.goto('/songs');
+			await expect(chip).toContainText('Log it');
+			await chip.click();
+			await expect(page).toHaveURL(/\/practice#free-play$/);
+			await expect(panel.getByLabel('Minutes')).toHaveValue('12');
+			await expect(chip).toHaveCount(0);
+			await panel.getByRole('button', { name: 'Discard' }).click();
+		} finally {
+			await safeDelete('songs', song.id);
+		}
+	});
+
 	test('cancelling or discarding logs nothing', async ({ page, testUser }) => {
 		await page.goto('/practice');
 		const panel = page.getByRole('region', { name: 'Free play' });

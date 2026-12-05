@@ -28,6 +28,7 @@
 		bare = false,
 		height,
 		lane,
+		controls,
 		ontimeupdate,
 		onmarkerclick,
 		onloaderror,
@@ -61,6 +62,8 @@
 		height?: number;
 		/** Drawn above the waveform at the same width, so it shares its timeline */
 		lane?: Snippet;
+		/** More controls at the far end of the transport row, such as a volume knob */
+		controls?: Snippet;
 		ontimeupdate?: (time: number) => void;
 		onmarkerclick?: (id: string) => void;
 		onloaderror?: () => void;
@@ -709,6 +712,11 @@
 					<span class="text-surface-400 dark:text-surface-300">/</span>
 					<Digits value={formatDuration(Math.round(totalDuration))} />
 				</span>
+			{/if}
+			{#if controls}
+				<div class="ml-auto flex items-center gap-3">
+					{@render controls()}
+				</div>
 			{/if}
 		</div>
 	{/if}

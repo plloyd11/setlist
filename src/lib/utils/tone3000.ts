@@ -20,8 +20,8 @@ export const T3K_CHANNEL = 'setlist-tone3000';
 
 export const tone3000Enabled = !!PUBLIC_TONE3000_CLIENT_ID;
 
-/** What's being browsed: NAM captures (A2 only) or cab IRs */
-export type T3kKind = 'nam' | 'ir';
+/** What's being browsed: NAM amp captures, NAM pedal captures (A2 only, both) or cab IRs */
+export type T3kKind = 'nam' | 'pedal' | 'ir';
 
 export interface T3kUser {
 	username: string;
@@ -140,10 +140,12 @@ export function readCallback(url: URL): T3kCallback | null {
 }
 
 function catalogParams(kind: T3kKind): Record<string, string> {
-	return kind === 'nam'
-		? // A2 captures only: the newer, slimmable architecture
-			{ format: 'nam', architecture: '2' }
-		: { format: 'ir', gears: 'cab' };
+	if (kind === 'ir') return { format: 'ir', gears: 'cab' };
+	// A2 captures only: the newer, slimmable architecture, which matters more with two
+	// models running. TONE3000 locks the gear filter to what's given here.
+	return kind === 'pedal'
+		? { format: 'nam', architecture: '2', gears: 'pedal' }
+		: { format: 'nam', architecture: '2' };
 }
 
 function authorizeUrl(kind: T3kKind, challenge: string, state: string): string {
@@ -259,14 +261,14 @@ export class T3kSession {
 	}
 
 	async tone(id: string, kind: T3kKind): Promise<T3kTone> {
-		const query = kind === 'nam' ? '?architecture=2' : '';
+		const query = kind === 'ir' ? '' : '?architecture=2';
 		const res = await this.#fetch(`/api/v1/tones/${encodeURIComponent(id)}${query}`);
 		return (await res.json()) as T3kTone;
 	}
 
 	async models(toneId: string, kind: T3kKind): Promise<T3kModel[]> {
 		const query = new URLSearchParams({ tone_id: toneId, page_size: '100' });
-		if (kind === 'nam') query.set('architecture', '2');
+		if (kind !== 'ir') query.set('architecture', '2');
 		const res = await this.#fetch(`/api/v1/models?${query}`);
 		return ((await res.json()) as { data: T3kModel[] }).data;
 	}

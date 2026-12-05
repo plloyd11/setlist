@@ -5,6 +5,7 @@
 	import ChartList from '#lib/components/songs/ChartList.svelte';
 	import Metronome from '#lib/components/practice/Metronome.svelte';
 	import PlanBar from '#lib/components/practice/PlanBar.svelte';
+	import FreePlayIndicator from '#lib/components/practice/FreePlayIndicator.svelte';
 	import PracticeClock from '#lib/components/practice/PracticeClock.svelte';
 	import RigPanel from '#lib/components/practice/RigPanel.svelte';
 	import { PracticeTracker, type PracticeItemRef } from './practiceTracker.svelte.js';
@@ -255,6 +256,7 @@
 		</a>
 		<div class="ml-auto flex min-w-0 items-center gap-2">
 			<PlanBar />
+			<FreePlayIndicator inline />
 			{#if tracker}
 				<PracticeClock {tracker} />
 			{/if}

@@ -14,6 +14,7 @@
 		panelFooter,
 		sectionHeading
 	} from '#lib/components/practice/practiceStyles.js';
+	import PedalSwitch from '#lib/components/rig/PedalSwitch.svelte';
 	import RigFileList from '#lib/components/rig/RigFileList.svelte';
 	import RigMeter from '#lib/components/rig/RigMeter.svelte';
 	import RigPresets from '#lib/components/rig/RigPresets.svelte';
@@ -22,6 +23,8 @@
 		HIGH_CUT,
 		INPUT_DB,
 		LOW_CUT,
+		MASTER_DB,
+		PEDAL_DB,
 		rig,
 		type IrSlot,
 		type RigBuffer,
@@ -40,13 +43,13 @@
 	import { recorder } from '#lib/utils/recorder.svelte.js';
 	import type { RigFile, RigFileKind } from '#lib/utils/rigStore.js';
 	import { safeInternalPath } from '#lib/utils/safeRedirect.js';
-	import { licenseLabel, tone3000Enabled } from '#lib/utils/tone3000.js';
+	import { licenseLabel, tone3000Enabled, type T3kKind } from '#lib/utils/tone3000.js';
 	import { tone3000 } from '#lib/utils/tone3000Browser.svelte.js';
 
 	/**
 	 * The rig's own page: the same engine as the panel on the practice screens, with
-	 * room to see the whole chain. The signal runs down the rack (input, amp, cab,
-	 * output), each unit metered where it can go wrong. Beside it, saved rigs; under it,
+	 * room to see the whole chain. The signal runs down the rack (input, pedal and amp
+	 * in NAM mode, cab, output), each unit metered where it can go wrong. Beside it, saved rigs; under it,
 	 * the library of models and IRs kept in this browser.
 	 */
 
@@ -79,6 +82,13 @@
 
 	let nam = $derived(rig.settings.mode === 'nam');
 	let model = $derived(rig.models.find((file) => file.id === rig.settings.modelId));
+	let pedal = $derived(rig.models.find((file) => file.id === rig.settings.pedalId));
+	// Made at the same rate as the amp, the fix is the same: say it once, under the amp
+	let pedalNote = $derived(
+		rig.pedalNote && rig.pedalNote === rig.modelNote
+			? 'Made at the same sample rate as the amp model: the note under the amp covers both.'
+			: rig.pedalNote
+	);
 	let ir = $derived(rig.irs.find((file) => file.id === rig.setup.irId));
 	let ir2 = $derived(rig.irs.find((file) => file.id === rig.setup.irId2));
 	let blending = $derived(!!ir && !!ir2);
@@ -93,7 +103,12 @@
 				: 'Ready. Turn Monitor on and play.';
 		}
 		if (nam && rig.modelLoading) return 'Live. Loading the model…';
-		if (nam && !model) return "Live, with no amp model: that's your guitar dry.";
+		if (nam && rig.pedalLoading) return 'Live. Loading the pedal…';
+		if (nam && !model) {
+			return pedal && rig.settings.pedalOn
+				? 'Live, through the pedal with no amp model.'
+				: "Live, with no amp model: that's your guitar dry.";
+		}
 		if (!nam && !ir && !ir2) return 'Live, with no cab IR: a line out sounds harsh without one.';
 		return 'Live.';
 	});
@@ -135,7 +150,7 @@
 	async function removeFile(kind: RigFileKind, file: RigFile) {
 		const rigs = rig.presets.filter((preset) =>
 			kind === 'models'
-				? preset.modelId === file.id
+				? preset.modelId === file.id || preset.pedalId === file.id
 				: preset.setup.irId === file.id || preset.setup.irId2 === file.id
 		).length;
 		const message = [
@@ -159,7 +174,7 @@
 	async function removePreset(preset: RigPreset) {
 		const ok = await confirmDialog.confirm(
 			`Remove ${preset.name}?`,
-			'The saved rig goes. Its amp model and IR stay in the library.',
+			'The saved rig goes. Its models and IRs stay in the library.',
 			{ confirmLabel: 'Remove' }
 		);
 		if (ok) rig.removePreset(preset.id);
@@ -187,7 +202,7 @@
 
 <!-- Where a TONE3000 file came from stays with it, as their terms ask. Left out while
      that picker's TONE3000 card is open, since the card says the same. -->
-{#snippet credit(file: RigFile | undefined, kind: 'nam' | 'ir', slot: IrSlot = 0)}
+{#snippet credit(file: RigFile | undefined, kind: T3kKind, slot: IrSlot = 0)}
 	{#if file?.source && !(tone3000.kind === kind && tone3000.slot === slot)}
 		<p class="mt-1.5 {hint}">
 			By {file.source.creator} · {licenseLabel(file.source.license)} ·
@@ -402,48 +417,126 @@
 				</RigUnit>
 
 				{#if nam}
-					<RigUnit title="Amp" note="A NAM model">
-						<div class="max-w-xl">
-							<RigFilePicker
-								id="rig-model"
-								label="Amp model"
-								noun="model"
-								noneLabel="No amp model"
-								addLabel="Add model"
-								accept=".nam"
-								files={rig.models}
-								selected={rig.settings.modelId}
-								disabled={rig.modelLoading}
-								removable={false}
-								onselect={(id) => rig.selectModel(id)}
-								onadd={(file) => rig.addModel(file)}
-							/>
-							{@render credit(model, 'nam')}
-							<div aria-live="polite">
-								{#if rig.modelLoading}
-									<p class="mt-1.5 {hint}">Loading the model…</p>
-								{:else if rig.modelNote}
-									<p class="mt-1.5 text-xs text-danger-700 dark:text-danger-300">
-										{rig.modelNote}
-									</p>
-								{:else if rig.models.length === 0 && tone3000.kind !== 'nam'}
-									<p class="mt-1.5 {hint}">
-										{#if tone3000Enabled}
-											Browse TONE3000 for an amp, or add a .nam file.
-										{:else}
-											Add a NAM model (.nam). Thousands are free on
-											<a
-												href="https://www.tone3000.com"
-												target="_blank"
-												rel="noopener noreferrer"
-												class="focus-live rounded-sm font-medium text-accent-700 underline underline-offset-2 dark:text-accent-300"
-												>TONE3000</a
-											>.
-										{/if}
-									</p>
-								{/if}
+					<!-- In front of the amp, as on a real board: a capture of the pedal, played
+					     at its own level, so it pushes the amp the way the real one would -->
+					<RigUnit title="Pedal" note="A drive or boost, before the amp">
+						<div class="flex flex-wrap items-start gap-x-6 gap-y-4">
+							<div class="max-w-xl min-w-0 flex-1 basis-64">
+								<RigFilePicker
+									id="rig-pedal"
+									label="Pedal"
+									noun="pedal"
+									noneLabel="No pedal"
+									addLabel="Add pedal"
+									accept=".nam"
+									files={rig.models}
+									selected={rig.settings.pedalId}
+									disabled={rig.pedalLoading}
+									removable={false}
+									onselect={(id) => rig.selectPedal(id)}
+									onadd={(file) => rig.addModel(file, 'pedal')}
+								/>
+								{@render credit(pedal, 'pedal')}
+								<div aria-live="polite">
+									{#if rig.pedalLoading}
+										<p class="mt-1.5 {hint}">Loading the pedal…</p>
+									{:else if rig.pedalNote}
+										<p class="mt-1.5 text-xs text-danger-700 dark:text-danger-300">
+											{pedalNote}
+										</p>
+									{:else if pedal}
+										<p class="mt-1.5 {hint}">
+											It plays at the level it was captured at. Boost hits the amp harder, or backs
+											it off.
+										</p>
+									{:else if tone3000.kind !== 'pedal'}
+										<p class="mt-1.5 {hint}">
+											A NAM capture of a drive or boost, to tighten the amp or push it.
+											{tone3000Enabled
+												? 'Browse TONE3000 for one, or add a .nam file.'
+												: 'Add a .nam file.'}
+										</p>
+									{/if}
+								</div>
+								<Tone3000Browse kind="pedal" />
 							</div>
-							<Tone3000Browse kind="nam" />
+							<div class="flex items-start gap-3">
+								<div class="pt-0.5">
+									<PedalSwitch disabled={!pedal} />
+								</div>
+								<Knob
+									value={rig.settings.pedalDb}
+									min={PEDAL_DB.min}
+									max={PEDAL_DB.max}
+									step={0.5}
+									label="Boost"
+									format={formatDb}
+									disabled={!pedal || !rig.settings.pedalOn}
+									onchange={(v) => rig.setPedalDb(v)}
+								/>
+							</div>
+						</div>
+					</RigUnit>
+
+					<RigUnit title="Amp" note="A NAM model">
+						<div class="flex flex-wrap items-start gap-x-6 gap-y-4">
+							<div class="max-w-xl min-w-0 flex-1 basis-64">
+								<RigFilePicker
+									id="rig-model"
+									label="Amp model"
+									noun="model"
+									noneLabel="No amp model"
+									addLabel="Add model"
+									accept=".nam"
+									files={rig.models}
+									selected={rig.settings.modelId}
+									disabled={rig.modelLoading}
+									removable={false}
+									onselect={(id) => rig.selectModel(id)}
+									onadd={(file) => rig.addModel(file)}
+								/>
+								{@render credit(model, 'nam')}
+								<div aria-live="polite">
+									{#if rig.modelLoading}
+										<p class="mt-1.5 {hint}">Loading the model…</p>
+									{:else if rig.modelNote}
+										<p class="mt-1.5 text-xs text-danger-700 dark:text-danger-300">
+											{rig.modelNote}
+										</p>
+									{:else if model}
+										<p class="mt-1.5 {hint}">
+											Every model is evened out to the same level, as the NAM plugin does. If it's
+											quiet, turn Master up.
+										</p>
+									{:else if rig.models.length === 0 && tone3000.kind !== 'nam'}
+										<p class="mt-1.5 {hint}">
+											{#if tone3000Enabled}
+												Browse TONE3000 for an amp, or add a .nam file.
+											{:else}
+												Add a NAM model (.nam). Thousands are free on
+												<a
+													href="https://www.tone3000.com"
+													target="_blank"
+													rel="noopener noreferrer"
+													class="focus-live rounded-sm font-medium text-accent-700 underline underline-offset-2 dark:text-accent-300"
+													>TONE3000</a
+												>.
+											{/if}
+										</p>
+									{/if}
+								</div>
+								<Tone3000Browse kind="nam" />
+							</div>
+							<!-- NAM evens models out to a mixing level: this is the plugin's Output knob -->
+							<Knob
+								value={rig.setup.masterDb}
+								min={MASTER_DB.min}
+								max={MASTER_DB.max}
+								step={0.5}
+								label="Master"
+								format={formatDb}
+								onchange={(v) => rig.setMasterDb(v)}
+							/>
 						</div>
 					</RigUnit>
 				{/if}
@@ -645,8 +738,8 @@
 		<section aria-labelledby="rig-library-heading" class="@container min-w-0">
 			<h2 id="rig-library-heading" class={sectionHeading}>Library</h2>
 			<p class="mt-1 max-w-prose {muted}">
-				Cab IRs you upload are kept with your account, so they're on your other devices too. Amp
-				models, and anything from TONE3000, stay in this browser.
+				Cab IRs you upload are kept with your account, so they're on your other devices too. NAM
+				models, amps and pedals alike, and anything from TONE3000, stay in this browser.
 			</p>
 			<div class="mt-3 grid grid-cols-[minmax(0,1fr)] gap-6 @3xl:grid-cols-2 @3xl:items-start">
 				<RigFileList kind="models" {dropping} onremove={(file) => removeFile('models', file)} />

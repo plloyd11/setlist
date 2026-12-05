@@ -31,8 +31,12 @@ import type { RigCloud } from './rigCloud.js';
  * Each mode keeps its own input, gains, filters and IR, because a load box's line out
  * and a guitar plugged straight in want very different settings.
  *
- * Chain: input channel → gain (metered) → amp model (NAM mode) → low cut → high cut
- *        → IR (or two, blended) → level → limiter (metered) → out
+ * Chain: input channel → gain (metered) → pedal and amp models (NAM mode) → low cut
+ *        → high cut → IR (or two, blended) → level → limiter (metered) → out
+ *
+ * In NAM mode a second model can sit in front of the amp: a drive or boost pedal's
+ * capture, as a second NAM node. It plays at its own level, since how hard a pedal
+ * hits the amp is the point of it, with Boost to push that harder or back it off.
  *
  * Two IRs run side by side and are mixed, like two mics on one cab. The blend is a
  * straight crossfade, not an equal-power one: two IRs of a cab are mostly the same
@@ -65,6 +69,13 @@ export interface RigSetup {
 	irId2: string | null;
 	/** How much of the mix is the second IR, 0–1. Only matters with both chosen. */
 	irBlend: number;
+	/**
+	 * NAM's output after the amp model, in dB, like the NAM plugin's Output knob. NAM
+	 * evens every model out to a fairly quiet level (-18 dB, a mixing level), and a
+	 * guitar straight in is far quieter than a load box's line out, so this makes it up.
+	 * Only NAM has it.
+	 */
+	masterDb: number;
 }
 
 /** The first IR or the second */
@@ -81,7 +92,16 @@ export interface RigSettings {
 	setups: Record<RigMode, RigSetup>;
 	/** The NAM model, used in NAM mode */
 	modelId: string | null;
+	/** A pedal's NAM capture in front of the amp, in NAM mode */
+	pedalId: string | null;
+	/** The pedal's footswitch: off, it stays loaded, so it comes back at once */
+	pedalOn: boolean;
+	/** How much harder (or softer) the pedal hits the amp than its capture does, in dB */
+	pedalDb: number;
 }
+
+/** Which of NAM mode's two models: the amp, or the pedal in front of it */
+export type ModelSlot = 'amp' | 'pedal';
 
 /** One mode's whole setup, kept under a name */
 export interface RigPreset {
@@ -91,11 +111,17 @@ export interface RigPreset {
 	setup: RigSetup;
 	/** The amp model, for a NAM rig; a real amp has none */
 	modelId: string | null;
+	/** And its pedal, the same way */
+	pedalId: string | null;
+	pedalOn: boolean;
+	pedalDb: number;
 }
 
 export const INPUT_DB = { min: -24, max: 12 } as const;
 export const LOW_CUT = { min: 20, max: 250 } as const;
 export const HIGH_CUT = { min: 2000, max: 20000 } as const;
+export const PEDAL_DB = { min: -12, max: 12 } as const;
+export const MASTER_DB = { min: -12, max: 24 } as const;
 
 export const PRESET_NAME_MAX = 60;
 export const FILE_NAME_MAX = 120;
@@ -112,6 +138,13 @@ const PLAYING_HOLD_MS = 5000;
 const MODEL_LOUDNESS_DB = -18;
 /** A model's metadata isn't trusted to ask for more than this either way */
 const MAX_LOUDNESS_TRIM_DB = 20;
+/**
+ * How loud an IR plays, against one of unit energy at 48 kHz. Unit energy is far
+ * louder than what goes in, because a cab passes the mids, where a guitar is. This is
+ * about where the NAM plugin puts a peak-normalized IR (the file as it is, less 18 dB).
+ */
+const IR_LEVEL_DB = -11;
+const IR_REFERENCE_RATE = 48000;
 
 const DEFAULT_SETUP: RigSetup = {
 	channel: 0,
@@ -122,7 +155,8 @@ const DEFAULT_SETUP: RigSetup = {
 	highCut: HIGH_CUT.max,
 	irId: null,
 	irId2: null,
-	irBlend: 0.5
+	irBlend: 0.5,
+	masterDb: 0
 };
 
 const DEFAULTS: RigSettings = {
@@ -130,7 +164,10 @@ const DEFAULTS: RigSettings = {
 	buffer: 'smallest',
 	mode: 'amp',
 	setups: { amp: { ...DEFAULT_SETUP }, nam: { ...DEFAULT_SETUP } },
-	modelId: null
+	modelId: null,
+	pedalId: null,
+	pedalOn: true,
+	pedalDb: 0
 };
 
 // Chrome's call-audio processing wrecks guitar tone and adds latency: all of it off
@@ -164,7 +201,8 @@ function sanitizeSetup(value: unknown): RigSetup {
 		highCut: bounded(v.highCut, DEFAULT_SETUP.highCut, HIGH_CUT.min, HIGH_CUT.max),
 		irId: optionalId(v.irId),
 		irId2: optionalId(v.irId2),
-		irBlend: bounded(v.irBlend, DEFAULT_SETUP.irBlend, 0, 1)
+		irBlend: bounded(v.irBlend, DEFAULT_SETUP.irBlend, 0, 1),
+		masterDb: bounded(v.masterDb, DEFAULT_SETUP.masterDb, MASTER_DB.min, MASTER_DB.max)
 	};
 }
 
@@ -180,7 +218,19 @@ export function sanitizeRigSettings(value: unknown): RigSettings {
 			amp: sanitizeSetup(v.setups ? setups.amp : v),
 			nam: sanitizeSetup(setups.nam)
 		},
-		modelId: optionalId(v.modelId)
+		modelId: optionalId(v.modelId),
+		...sanitizePedal(v)
+	};
+}
+
+/** A pedal's settings, in a rig's settings or a saved rig. Before pedals, there was none. */
+function sanitizePedal(
+	v: Record<string, unknown>
+): Pick<RigSettings, 'pedalId' | 'pedalOn' | 'pedalDb'> {
+	return {
+		pedalId: optionalId(v.pedalId),
+		pedalOn: v.pedalOn !== false,
+		pedalDb: bounded(v.pedalDb, DEFAULTS.pedalDb, PEDAL_DB.min, PEDAL_DB.max)
 	};
 }
 
@@ -206,7 +256,8 @@ export function sanitizeRigPresets(value: unknown): RigPreset[] {
 			name,
 			mode,
 			setup: sanitizeSetup(v.setup),
-			modelId: mode === 'nam' ? optionalId(v.modelId) : null
+			modelId: mode === 'nam' ? optionalId(v.modelId) : null,
+			...(mode === 'nam' ? sanitizePedal(v) : NO_PEDAL)
 		});
 	}
 	return presets;
@@ -220,6 +271,18 @@ function loadPresets(): RigPreset[] {
 	}
 }
 
+/** A real amp's saved rig: its pedals are real too */
+const NO_PEDAL = { pedalId: null, pedalOn: true, pedalDb: 0 } as const;
+
+/** With no pedal chosen, where its switch and Boost were left doesn't matter */
+function samePedal(
+	a: Pick<RigSettings, 'pedalId' | 'pedalOn' | 'pedalDb'>,
+	b: Pick<RigSettings, 'pedalId' | 'pedalOn' | 'pedalDb'>
+): boolean {
+	if (!a.pedalId && !b.pedalId) return true;
+	return a.pedalId === b.pedalId && a.pedalOn === b.pedalOn && a.pedalDb === b.pedalDb;
+}
+
 function sameSetup(a: RigSetup, b: RigSetup): boolean {
 	return (
 		a.channel === b.channel &&
@@ -229,6 +292,7 @@ function sameSetup(a: RigSetup, b: RigSetup): boolean {
 		a.highCut === b.highCut &&
 		a.irId === b.irId &&
 		a.irId2 === b.irId2 &&
+		a.masterDb === b.masterDb &&
 		// The blend only makes a difference once there are two IRs to blend
 		(!(a.irId && a.irId2) || a.irBlend === b.irBlend)
 	);
@@ -238,6 +302,24 @@ function sameSetup(a: RigSetup, b: RigSetup): boolean {
 export function irShares(blend: number, hasFirst: boolean, hasSecond: boolean): [number, number] {
 	if (hasFirst && hasSecond) return [1 - blend, blend];
 	return [hasFirst ? 1 : 0, hasSecond ? 1 : 0];
+}
+
+/**
+ * What to scale an IR by, so every IR plays at IR_LEVEL_DB whatever its length or rate.
+ * The browser's own normalizing is made for reverbs and goes by how long the file runs:
+ * it played cab IRs 6 to 11 dB quieter than this, and a short file quieter than a long
+ * one of the same cab, so two IRs of one cab blended unevenly.
+ */
+export function irGain(channels: Float32Array[], sampleRate: number): number {
+	let energy = 0;
+	for (const channel of channels) for (const sample of channel) energy += sample * sample;
+	const perChannel = energy / Math.max(1, channels.length);
+	// Silent, or broken: nothing to even out
+	if (!Number.isFinite(perChannel) || perChannel < 1e-10 || !(sampleRate > 0)) return 1;
+	// A rate's worth of extra samples adds energy, not level: hence the rate in here
+	const gain = dbToGain(IR_LEVEL_DB) * Math.sqrt(IR_REFERENCE_RATE / sampleRate / perChannel);
+	// True stereo: each side is two IRs added together
+	return channels.length === 4 ? gain / 2 : gain;
 }
 
 /** Peak of a block of samples, in dBFS */
@@ -309,8 +391,17 @@ type Graph = {
 	samples: Float32Array<ArrayBuffer>;
 	/** Created the first time a model is chosen, then reused for every model */
 	ampNode: Promise<NamNode> | null;
-	/** Evens out model loudness; unity when there's no model */
+	/** The same for the pedal: a node of its own, only once a pedal is chosen */
+	pedalNode: Promise<NamNode> | null;
+	/** The models with something loaded, so the signal goes through them */
+	amp: NamNode | null;
+	pedal: NamNode | null;
+	/** Boost, after the pedal; unity when the pedal's off or there isn't one */
+	pedalOut: GainNode;
+	/** Evens out model loudness, then Master; unity in the real amp's mode */
 	ampOut: GainNode;
+	/** The loaded model's loudness trim, in dB: 0 with none */
+	trimDb: number;
 	lowCut: BiquadFilterNode;
 	highCut: BiquadFilterNode;
 	/** One per IR slot, made fresh for each IR */
@@ -339,6 +430,7 @@ function buildGraph(
 	const splitter = ctx.createChannelSplitter(channels);
 	const input = ctx.createGain();
 	const analyser = ctx.createAnalyser();
+	const pedalOut = ctx.createGain();
 	const ampOut = ctx.createGain();
 	const lowCut = ctx.createBiquadFilter();
 	const highCut = ctx.createBiquadFilter();
@@ -365,7 +457,7 @@ function buildGraph(
 
 	source.connect(splitter);
 	input.connect(analyser);
-	input.connect(ampOut);
+	input.connect(pedalOut).connect(ampOut);
 	ampOut.connect(lowCut).connect(highCut);
 	for (const gain of irGains) gain.connect(post);
 	post.connect(level);
@@ -379,7 +471,12 @@ function buildGraph(
 		analyser,
 		samples: new Float32Array(analyser.fftSize),
 		ampNode: null,
+		pedalNode: null,
+		amp: null,
+		pedal: null,
+		pedalOut,
 		ampOut,
+		trimDb: 0,
 		lowCut,
 		highCut,
 		convolvers: [null, null],
@@ -405,6 +502,9 @@ class Rig {
 	modelLoading = $state(false);
 	/** Something worth knowing about the loaded model, like a sample-rate mismatch */
 	modelNote = $state<string | null>(null);
+	pedalLoading = $state(false);
+	/** The pedal's version of modelNote */
+	pedalNote = $state<string | null>(null);
 	error = $state<string | null>(null);
 	channelCount = $state(2);
 	peakDb = $state(-Infinity);
@@ -429,7 +529,7 @@ class Rig {
 			(preset) =>
 				preset.mode === mode &&
 				sameSetup(preset.setup, setup) &&
-				(mode !== 'nam' || preset.modelId === modelId)
+				(mode !== 'nam' || (preset.modelId === modelId && samePedal(preset, this.settings)))
 		);
 		return match?.id ?? null;
 	});
@@ -697,7 +797,7 @@ class Rig {
 		this.#ramp(graph.highCut.frequency, setup.highCut);
 		this.#ramp(graph.level.gain, setup.level);
 		this.#connectChannel();
-		await Promise.all([this.#loadModel(), this.#loadIrs()]);
+		await Promise.all([this.#loadModel(), this.#loadPedal(), this.#loadIrs()]);
 	}
 
 	/**
@@ -707,12 +807,13 @@ class Rig {
 	savePreset(name: string): string | null {
 		const clean = name.trim().slice(0, PRESET_NAME_MAX);
 		if (!clean) return 'Give the rig a name first.';
-		const { mode, modelId } = this.settings;
+		const { mode, modelId, pedalId, pedalOn, pedalDb } = this.settings;
 		const saved = {
 			name: clean,
 			mode,
 			setup: { ...this.setup },
-			modelId: mode === 'nam' ? modelId : null
+			modelId: mode === 'nam' ? modelId : null,
+			...(mode === 'nam' ? { pedalId, pedalOn, pedalDb } : NO_PEDAL)
 		};
 		const existing = this.presets.find(
 			(preset) => preset.name.toLowerCase() === clean.toLowerCase()
@@ -738,7 +839,14 @@ class Rig {
 		this.#update({
 			mode: preset.mode,
 			setups: { ...this.settings.setups, [preset.mode]: { ...preset.setup } },
-			...(preset.mode === 'nam' ? { modelId: preset.modelId } : {})
+			...(preset.mode === 'nam'
+				? {
+						modelId: preset.modelId,
+						pedalId: preset.pedalId,
+						pedalOn: preset.pedalOn,
+						pedalDb: preset.pedalDb
+					}
+				: {})
 		});
 		await this.#applySetup();
 	}
@@ -773,9 +881,13 @@ class Rig {
 	#forgetInPresets(kind: RigFileKind, gone: (id: string) => boolean) {
 		let changed = false;
 		const presets = this.presets.map((preset) => {
-			if (kind === 'models' && preset.modelId && gone(preset.modelId)) {
-				changed = true;
-				return { ...preset, modelId: null };
+			if (kind === 'models') {
+				const modelId = preset.modelId && gone(preset.modelId) ? null : preset.modelId;
+				const pedalId = preset.pedalId && gone(preset.pedalId) ? null : preset.pedalId;
+				if (modelId !== preset.modelId || pedalId !== preset.pedalId) {
+					changed = true;
+					return { ...preset, modelId, pedalId };
+				}
 			}
 			if (kind === 'irs') {
 				const { irId, irId2 } = preset.setup;
@@ -822,13 +934,22 @@ class Rig {
 		this.#ramp(this.#graph?.level.gain, level);
 	}
 
-	async addModel(file: File) {
+	/** A .nam file, for the amp or the pedal in front of it */
+	async addModel(file: File, slot: ModelSlot = 'amp') {
 		this.error = null;
-		this.error = await this.#addModelFile(file, true);
+		this.error = await this.#addModelFile(file, true, slot);
 	}
 
-	async #addModelFile(file: File, select: boolean): Promise<string | null> {
-		if (!/\.nam$/i.test(file.name)) return 'Amp models need to be .nam files.';
+	async #addModelFile(
+		file: File,
+		select: boolean,
+		slot: ModelSlot = 'amp'
+	): Promise<string | null> {
+		if (!/\.nam$/i.test(file.name)) {
+			return slot === 'pedal'
+				? 'Pedals need to be .nam captures.'
+				: 'Amp models need to be .nam files.';
+		}
 		// Checked again on the bytes, but no need to read in a huge file first
 		if (file.size > MAX_MODEL_BYTES) return tooBig(file.name, 'model');
 		let bytes: ArrayBuffer;
@@ -837,7 +958,7 @@ class Rig {
 		} catch {
 			return `Couldn't read ${file.name}.`;
 		}
-		return this.keepModel(bytes, rigFileName(file.name), file.name, undefined, select);
+		return this.keepModel(bytes, rigFileName(file.name), file.name, undefined, select, slot);
 	}
 
 	/**
@@ -868,15 +989,16 @@ class Rig {
 	}
 
 	/**
-	 * Check a model, keep it in this browser and choose it: from a file, or from
-	 * TONE3000 with its `source`. Returns what went wrong, if anything.
+	 * Check a model, keep it in this browser and choose it, as the amp or the pedal:
+	 * from a file, or from TONE3000 with its `source`. Returns what went wrong, if anything.
 	 */
 	async keepModel(
 		bytes: ArrayBuffer,
 		name: string,
 		label = name,
 		source?: RigFileSource,
-		select = true
+		select = true,
+		slot: ModelSlot = 'amp'
 	): Promise<string | null> {
 		if (bytes.byteLength > MAX_MODEL_BYTES) return tooBig(label, 'model');
 		if (!looksLikeNamModel(new TextDecoder().decode(bytes))) {
@@ -885,7 +1007,8 @@ class Rig {
 		try {
 			const saved = await saveRigFile('models', name, bytes, source);
 			this.models = [...this.models, saved];
-			if (select) await this.selectModel(saved.id);
+			if (select)
+				await (slot === 'pedal' ? this.selectPedal(saved.id) : this.selectModel(saved.id));
 			return null;
 		} catch {
 			return "Couldn't save the model in this browser. A private window may not allow it.";
@@ -895,6 +1018,27 @@ class Rig {
 	async selectModel(id: string | null) {
 		this.#update({ modelId: id });
 		await this.#loadModel();
+	}
+
+	/** Choosing a pedal steps on it: there's no reason to pick one and not hear it */
+	async selectPedal(id: string | null) {
+		this.#update({ pedalId: id, ...(id ? { pedalOn: true } : {}) });
+		await this.#loadPedal();
+	}
+
+	setPedalOn(pedalOn: boolean) {
+		this.#update({ pedalOn });
+		if (this.#graph) this.#route(this.#graph);
+	}
+
+	setPedalDb(pedalDb: number) {
+		this.#update({ pedalDb });
+		if (this.#graph) this.#route(this.#graph);
+	}
+
+	setMasterDb(masterDb: number) {
+		this.#updateSetup({ masterDb });
+		if (this.#graph) this.#applyAmpGain(this.#graph);
 	}
 
 	async removeModel(id: string) {
@@ -908,6 +1052,7 @@ class Rig {
 		this.models = this.models.filter((model) => model.id !== id);
 		this.#forgetInPresets('models', (modelId) => modelId === id);
 		if (this.settings.modelId === id) await this.selectModel(null);
+		if (this.settings.pedalId === id) await this.selectPedal(null);
 	}
 
 	async addIr(file: File, slot: IrSlot = 0) {
@@ -1078,8 +1223,9 @@ class Rig {
 			const [models, irs] = await Promise.all([listRigFiles('models'), listRigFiles('irs')]);
 			this.models = models;
 			this.irs = irs;
-			const { modelId, setups } = this.settings;
+			const { modelId, pedalId, setups } = this.settings;
 			if (modelId && !models.some((model) => model.id === modelId)) this.#update({ modelId: null });
+			if (pedalId && !models.some((model) => model.id === pedalId)) this.#update({ pedalId: null });
 			for (const { irId, irId2 } of Object.values(setups)) {
 				for (const id of [irId, irId2]) {
 					if (id && !irs.some((ir) => ir.id === id)) this.#forgetIr(id);
@@ -1138,7 +1284,7 @@ class Rig {
 				this.error = 'The input went away. Check it’s plugged in, then turn the rig back on.';
 			});
 
-			await Promise.all([this.#loadModel(), this.#loadIrs()]);
+			await Promise.all([this.#loadModel(), this.#loadPedal(), this.#loadIrs()]);
 			if (seq !== this.#openSeq) return;
 			await ctx.resume();
 			if (seq !== this.#openSeq) return;
@@ -1171,6 +1317,8 @@ class Rig {
 		this.monitoring = false;
 		this.modelLoading = false;
 		this.modelNote = null;
+		this.pedalLoading = false;
+		this.pedalNote = null;
 		this.peakDb = -Infinity;
 		this.outDb = -Infinity;
 		this.limiting = false;
@@ -1201,16 +1349,92 @@ class Rig {
 		return graph.ampNode;
 	}
 
-	/** Through the model, or straight past it */
-	#routeAmp(graph: Graph, amp: NamNode | null) {
+	/** The pedal's own node, made the first time a pedal is chosen */
+	#pedalNode(ctx: AudioContext, graph: Graph): Promise<NamNode> {
+		graph.pedalNode ??= (async () => {
+			const { NamEngine } = await import('neural-amp-modeler-wasm/engine');
+			// The same engine as the amp's: one per context, sharing the one wasm module
+			const engine = await NamEngine.attach(ctx);
+			const node = await engine.createNode();
+			node.connect(graph.pedalOut);
+			return node;
+		})().catch((e) => {
+			graph.pedalNode = null;
+			throw e;
+		});
+		return graph.pedalNode;
+	}
+
+	/**
+	 * Through the pedal and the amp, or straight past either: a pedal that's switched
+	 * off, or a model that isn't loaded, is out of the way. Boost only counts while the
+	 * pedal's in.
+	 */
+	#route(graph: Graph) {
+		const pedal = this.settings.pedalOn ? graph.pedal : null;
 		graph.input.disconnect();
 		graph.input.connect(graph.analyser);
-		graph.input.connect(amp ?? graph.ampOut);
+		graph.input.connect(pedal ?? graph.pedalOut);
+		graph.pedalOut.disconnect();
+		graph.pedalOut.connect(graph.amp ?? graph.ampOut);
+		this.#ramp(graph.pedalOut.gain, pedal ? dbToGain(this.settings.pedalDb) : 1);
+	}
+
+	/** The model's loudness trim and Master together. The real amp has neither. */
+	#applyAmpGain(graph: Graph) {
+		const masterDb = this.settings.mode === 'nam' ? this.setup.masterDb : 0;
+		this.#ramp(graph.ampOut.gain, dbToGain(graph.trimDb + masterDb));
 	}
 
 	/** The model in play: only NAM mode has one */
 	#activeModelId(): string | null {
 		return this.settings.mode === 'nam' ? this.settings.modelId : null;
+	}
+
+	/** And the pedal in front of it */
+	#activePedalId(): string | null {
+		return this.settings.mode === 'nam' ? this.settings.pedalId : null;
+	}
+
+	/**
+	 * Load the chosen pedal into its node, or take it out of the chain. Loaded, it
+	 * stays loaded while it's switched off, so the footswitch is instant. Its level is
+	 * left as captured: a boost that's evened out isn't a boost.
+	 */
+	async #loadPedal() {
+		const ctx = this.#ctx;
+		const graph = this.#graph;
+		const id = this.#activePedalId();
+		if (!ctx || !graph) return;
+		this.pedalNote = null;
+
+		if (!id) {
+			this.pedalLoading = false;
+			graph.pedal = null;
+			this.#route(graph);
+			if (graph.pedalNode) void graph.pedalNode.then((node) => node.unloadModel()).catch(() => {});
+			return;
+		}
+
+		this.pedalLoading = true;
+		try {
+			const bytes = await getRigFileBytes('models', id);
+			if (!bytes) throw new Error('Pedal missing from storage');
+			const pedal = await this.#pedalNode(ctx, graph);
+			if (ctx !== this.#ctx || id !== this.#activePedalId()) return;
+			const info = await pedal.loadModel(new TextDecoder().decode(bytes));
+			if (ctx !== this.#ctx || id !== this.#activePedalId()) return;
+			graph.pedal = pedal;
+			this.#route(graph);
+			this.pedalNote = sampleRateNote(info.expectedSampleRate, ctx.sampleRate);
+		} catch {
+			if (ctx !== this.#ctx || id !== this.#activePedalId()) return;
+			graph.pedal = null;
+			this.#route(graph);
+			this.error = "Couldn't load that pedal. It may be from a newer version of NAM.";
+		} finally {
+			if (ctx === this.#ctx && id === this.#activePedalId()) this.pedalLoading = false;
+		}
 	}
 
 	/** Load the chosen model into the running context, then route through it or around it */
@@ -1223,8 +1447,10 @@ class Rig {
 
 		if (!id) {
 			this.modelLoading = false;
-			this.#routeAmp(graph, null);
-			this.#ramp(graph.ampOut.gain, 1);
+			graph.amp = null;
+			this.#route(graph);
+			graph.trimDb = 0;
+			this.#applyAmpGain(graph);
 			if (graph.ampNode) void graph.ampNode.then((amp) => amp.unloadModel()).catch(() => {});
 			return;
 		}
@@ -1238,13 +1464,17 @@ class Rig {
 			// Parses on the audio thread; the node fades its own output around the swap
 			const info = await amp.loadModel(new TextDecoder().decode(bytes));
 			if (ctx !== this.#ctx || id !== this.#activeModelId()) return;
-			this.#ramp(graph.ampOut.gain, info.hasLoudness ? dbToGain(loudnessTrimDb(info.loudness)) : 1);
-			this.#routeAmp(graph, amp);
+			graph.trimDb = info.hasLoudness ? loudnessTrimDb(info.loudness) : 0;
+			this.#applyAmpGain(graph);
+			graph.amp = amp;
+			this.#route(graph);
 			this.modelNote = sampleRateNote(info.expectedSampleRate, ctx.sampleRate);
 		} catch {
 			if (ctx !== this.#ctx || id !== this.#activeModelId()) return;
-			this.#routeAmp(graph, null);
-			this.#ramp(graph.ampOut.gain, 1);
+			graph.amp = null;
+			this.#route(graph);
+			graph.trimDb = 0;
+			this.#applyAmpGain(graph);
 			this.error = "Couldn't load that amp model. It may be from a newer version of NAM.";
 		} finally {
 			if (ctx === this.#ctx && id === this.#activeModelId()) this.modelLoading = false;
@@ -1283,6 +1513,16 @@ class Rig {
 			if (!buffer) return;
 			// A fresh node per IR, rather than swapping the buffer on a live one
 			const convolver = ctx.createConvolver();
+			// Our own level, not the browser's: off before the buffer goes in, which is
+			// when the browser would work its own out
+			convolver.normalize = false;
+			const channels = Array.from({ length: buffer.numberOfChannels }, (_, channel) =>
+				buffer.getChannelData(channel)
+			);
+			const gain = irGain(channels, buffer.sampleRate);
+			for (const channel of channels) {
+				for (let i = 0; i < channel.length; i++) channel[i] *= gain;
+			}
 			convolver.buffer = buffer;
 			graph.highCut.connect(convolver).connect(graph.irGains[slot]);
 			graph.convolvers[slot] = convolver;

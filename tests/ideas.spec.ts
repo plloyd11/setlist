@@ -56,10 +56,21 @@ test.describe('Ideas', () => {
 		await expect(take.getByRole('button', { name: 'Close Idea 1' })).toBeVisible();
 		await expect(take.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 10_000 });
 
+		// How loud takes play here is one setting for them all
+		const volume = take.getByRole('slider', { name: 'Volume' });
+		await expect(volume).toHaveAttribute('aria-valuetext', '100%');
+		await volume.focus();
+		await page.keyboard.press('ArrowDown');
+		await expect(volume).toHaveAttribute('aria-valuetext', '95%');
+
 		// A second take takes the next name, and goes to the top
 		await recordTake(panel);
 		await expect(take).toHaveCount(2);
 		await expect(take.first().getByText('Idea 2', { exact: true })).toBeVisible();
+		await expect(take.first().getByRole('slider', { name: 'Volume' })).toHaveAttribute(
+			'aria-valuetext',
+			'95%'
+		);
 
 		// It's in the browser, not in the page: a reload finds both
 		await page.reload();

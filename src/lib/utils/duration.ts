@@ -52,9 +52,13 @@ export function formatRunTime(totalSeconds: number): string {
 /**
  * Format total seconds to a "m:ss" display string.
  * Example: 225 -> "3:45"
+ *
+ * Songs are whole seconds, but a demo's length is read off its audio and has a
+ * fraction: to the nearest second, as the player's Length reads it.
  */
 export function formatDuration(totalSeconds: number): string {
-	const minutes = Math.floor(totalSeconds / 60);
-	const seconds = totalSeconds % 60;
+	const whole = Math.round(totalSeconds);
+	const minutes = Math.floor(whole / 60);
+	const seconds = whole % 60;
 	return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }

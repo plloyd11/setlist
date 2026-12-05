@@ -14,7 +14,7 @@ import {
 } from './tone3000.js';
 
 /**
- * A pick from TONE3000 in progress, for the rig panel's model or IR picker. One for the
+ * A pick from TONE3000 in progress, for the rig's amp, pedal or IR picker. One for the
  * whole app, like the rig: on a phone the panel unmounts when another pane shows, and
  * a pick shouldn't be lost to that.
  *
@@ -126,6 +126,7 @@ class Tone3000Browser {
 	isChosen(model: T3kModel): boolean {
 		const file = this.saved(model);
 		if (!file) return false;
+		if (this.kind === 'pedal') return rig.settings.pedalId === file.id;
 		if (this.kind !== 'ir') return rig.settings.modelId === file.id;
 		return (this.slot === 0 ? rig.setup.irId : rig.setup.irId2) === file.id;
 	}
@@ -141,7 +142,11 @@ class Tone3000Browser {
 		// Picking the same capture again just chooses the copy already here
 		const existing = this.saved(model);
 		if (existing) {
-			await (kind === 'ir' ? rig.selectIr(existing.id, this.slot) : rig.selectModel(existing.id));
+			await (kind === 'ir'
+				? rig.selectIr(existing.id, this.slot)
+				: kind === 'pedal'
+					? rig.selectPedal(existing.id)
+					: rig.selectModel(existing.id));
 			return;
 		}
 
@@ -154,7 +159,14 @@ class Tone3000Browser {
 			const problem =
 				kind === 'ir'
 					? await rig.keepIr(bytes, name, name, source, true, this.slot)
-					: await rig.keepModel(bytes, name, name, source);
+					: await rig.keepModel(
+							bytes,
+							name,
+							name,
+							source,
+							true,
+							kind === 'pedal' ? 'pedal' : 'amp'
+						);
 			if (problem && session === this.#session) this.error = problem;
 		} catch (e) {
 			if (session === this.#session) {
