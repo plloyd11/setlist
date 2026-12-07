@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import DemoRow from '#lib/components/dashboard/DemoRow.svelte';
+	import EventRow from '#lib/components/dashboard/EventRow.svelte';
 	import FirstRunBoard from '#lib/components/dashboard/FirstRunBoard.svelte';
 	import GigPrepPanel from '#lib/components/dashboard/GigPrepPanel.svelte';
 	import NextGigBoard from '#lib/components/dashboard/NextGigBoard.svelte';
@@ -16,18 +17,15 @@
 		sectionHeading
 	} from '#lib/components/practice/practiceStyles.js';
 	import { formatRunTime } from '#lib/utils/duration.js';
-	import { TIME_ZONE_COOKIE, formatGigDate } from '#lib/utils/gigDate.js';
+	import { formatEventTime } from '#lib/utils/calendar.js';
+	import { formatGigDate, rememberTimeZone } from '#lib/utils/gigDate.js';
 
 	let { data } = $props();
 
 	onMount(() => {
 		// Tell the server which day it is here. Without this, tonight's gig drops off the
 		// board once UTC reaches tomorrow, which on a US evening is before the first song.
-		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		if (zone && zone !== data.timeZone) {
-			document.cookie = `${TIME_ZONE_COOKIE}=${encodeURIComponent(zone)};path=/;max-age=31536000;SameSite=Lax`;
-			invalidate(DASHBOARD_DATA);
-		}
+		if (rememberTimeZone(data.timeZone)) invalidate(DASHBOARD_DATA);
 	});
 
 	let bandNames = $derived(new Map(data.bands.map((band) => [band.id, band.name])));
@@ -141,6 +139,24 @@
 
 		{#if data.hero || data.bands.length > 0}
 			<div class="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-2">
+				{#if data.calendar.length > 0}
+					<section data-testid="home-calendar">
+						<div class="flex items-baseline justify-between gap-4">
+							<h2 class={sectionHeading}>Calendar</h2>
+							{#if data.bands.length === 1}
+								<a href="/bands/{data.bands[0].id}/calendar" class={textLink}>Open calendar</a>
+							{/if}
+						</div>
+						<ul class="mt-2 {panel} {panelRows} overflow-hidden">
+							{#each data.calendar as item (item.id)}
+								<li>
+									<EventRow {item} today={data.today} showBand={data.bands.length > 1} />
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+
 				{#if data.bands.length > 0}
 					<section>
 						<h2 class={sectionHeading}>Bands</h2>
@@ -159,7 +175,13 @@
 													`${band.memberCount} ${band.memberCount === 1 ? 'member' : 'members'}`,
 													band.nextGigDate
 														? `Next gig ${formatGigDate(band.nextGigDate)}`
-														: 'No gig booked'
+														: 'No gig booked',
+													band.nextPractice &&
+														`Practice ${formatGigDate(band.nextPractice.date)}${
+															band.nextPractice.time
+																? `, ${formatEventTime(band.nextPractice.time)}`
+																: ''
+														}`
 												])}
 											</span>
 										</span>

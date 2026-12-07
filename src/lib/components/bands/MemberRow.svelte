@@ -107,7 +107,7 @@
 			{#if confirmingRemove}
 				<form
 					method="POST"
-					action="/bands/{bandId}/members?/removeMember"
+					action="/bands/{bandId}/settings?/removeMember"
 					use:enhance={() => {
 						return async ({ update }) => {
 							confirmingRemove = false;
@@ -135,7 +135,7 @@
 			{:else if confirmingTransfer}
 				<form
 					method="POST"
-					action="/bands/{bandId}/members?/transferOwnership"
+					action="/bands/{bandId}/settings?/transferOwnership"
 					use:enhance={() => {
 						return async ({ update }) => {
 							confirmingTransfer = false;
@@ -180,7 +180,7 @@
 
 		{#if !isOwner && isCurrentUser && !isMemberOwner}
 			<!-- Non-owner member can leave -->
-			<form method="POST" action="/bands/{bandId}/members?/leaveBand" use:enhance>
+			<form method="POST" action="/bands/{bandId}/settings?/leaveBand" use:enhance>
 				<button
 					type="submit"
 					class="min-h-11 rounded-md border border-surface-300 px-3 py-1 text-xs font-medium text-surface-600 hover:bg-surface-100 md:min-h-0 dark:border-surface-600 dark:text-surface-300 dark:hover:bg-surface-700"

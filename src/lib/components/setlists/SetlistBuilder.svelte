@@ -6,7 +6,7 @@
 	import SetlistSongRow from '#lib/components/setlists/SetlistSongRow.svelte';
 	import SetlistGapRow from '#lib/components/setlists/SetlistGapRow.svelte';
 	import LibrarySongRow from '#lib/components/setlists/LibrarySongRow.svelte';
-	import SetlistHeader from '#lib/components/setlists/SetlistHeader.svelte';
+	import SetlistHeader, { type SetlistGig } from '#lib/components/setlists/SetlistHeader.svelte';
 	import TimingBar from '#lib/components/setlists/TimingBar.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import type { Profile, Setlist, Song } from '#lib/types/database.js';
@@ -17,7 +17,13 @@
 		data,
 		band = false
 	}: {
-		data: { setlist: Setlist; setlistSongs: any[]; songs: Song[]; profile?: Profile | null };
+		data: {
+			setlist: Setlist;
+			setlistSongs: any[];
+			songs: Song[];
+			profile?: Profile | null;
+			gig?: SetlistGig | null;
+		};
 		band?: boolean;
 	} = $props();
 
@@ -585,6 +591,7 @@
 				<SetlistHeader
 					setlist={data.setlist}
 					profile={data.profile ?? null}
+					gig={data.gig ?? null}
 					onUpdate={handleUpdateSetlist}
 				/>
 

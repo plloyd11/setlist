@@ -190,18 +190,83 @@ export interface TrackCommentReaction {
 	created_at: string;
 }
 
-export type NotificationKind = 'comment' | 'reply' | 'mention';
+export type CommentNotificationKind = 'comment' | 'reply' | 'mention';
+export type EventNotificationKind = 'event_added' | 'event_moved' | 'event_cancelled';
+export type NotificationKind = CommentNotificationKind | EventNotificationKind;
 
-/** One per recipient per comment, written by the `track_comments_notify` trigger */
+/** What a calendar notification says about its event, as it stood when it was written */
+export interface EventNotificationDetail {
+	kind: BandEventKind;
+	title: string | null;
+	starts_on: string;
+	/** "HH:MM", or null for an event with no time */
+	start_time: string | null;
+	location: string | null;
+	/** On a move: where it was when this person last heard */
+	was_starts_on?: string;
+	was_start_time?: string | null;
+}
+
+/**
+ * One per recipient, written by triggers only: `track_comments_notify` for a comment
+ * (track and comment set), `band_events_notify` for the calendar (detail set; the
+ * event is null once it's called off).
+ */
 export interface Notification {
 	id: string;
 	user_id: string;
 	actor_id: string | null;
 	band_id: string;
-	track_id: string;
-	comment_id: string;
+	track_id: string | null;
+	comment_id: string | null;
+	event_id: string | null;
+	detail: EventNotificationDetail | null;
 	kind: NotificationKind;
 	read_at: string | null;
+	created_at: string;
+}
+
+// ---- Band calendar ----
+
+export type BandEventKind = 'gig' | 'practice' | 'other';
+
+/**
+ * A gig, practice or anything else on a band's calendar. The date and times are wall
+ * clock where the band is (times as "HH:MM:SS" from Postgres), like a setlist's gig_date.
+ */
+export interface BandEvent {
+	id: string;
+	band_id: string;
+	kind: BandEventKind;
+	title: string | null;
+	starts_on: string;
+	start_time: string | null;
+	/** Earlier than the start means it runs past midnight */
+	end_time: string | null;
+	location: string | null;
+	notes: string | null;
+	/** A gig's band setlist. Attaching one writes the gig's date and venue onto it. */
+	setlist_id: string | null;
+	created_by: string | null;
+	created_at: string;
+	updated_at: string;
+}
+
+/** A day a member can't make. No row means they're free. */
+export interface BandUnavailableDay {
+	id: string;
+	band_id: string;
+	user_id: string;
+	day: string;
+	note: string | null;
+	created_at: string;
+}
+
+/** A member's private subscribe link for one band's calendar */
+export interface BandCalendarFeed {
+	token: string;
+	band_id: string;
+	user_id: string;
 	created_at: string;
 }
 

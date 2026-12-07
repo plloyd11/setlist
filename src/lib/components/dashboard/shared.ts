@@ -1,4 +1,4 @@
-import type { Setlist } from '#lib/types/database.js';
+import type { BandEventKind, Setlist } from '#lib/types/database.js';
 import type { SetlistStats } from '#lib/utils/setlistTiming.js';
 
 /** Invalidated to re-run the dashboard's load, after sharing changes or the time zone is learned */
@@ -65,5 +65,20 @@ export interface BandSummary {
 	id: string;
 	name: string;
 	memberCount: number;
+	/** The nearer of a set's gig date and a gig on the calendar */
 	nextGigDate: string | null;
+	nextPractice: { date: string; time: string | null } | null;
+}
+
+/** A practice, gig or anything else coming up on one of your bands' calendars */
+export interface CalendarItem {
+	id: string;
+	href: string;
+	kind: BandEventKind;
+	label: string;
+	date: string;
+	/** "HH:MM:SS" as Postgres gives it, or null for all day */
+	time: string | null;
+	location: string | null;
+	bandName: string | null;
 }

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { adminClient } from './helpers/supabase-admin';
+import { createBandEvent } from './helpers/factories';
 import { createSecondUser } from './helpers/multi-user';
 
 /**
@@ -358,6 +359,57 @@ test.describe('What the dashboard lists', () => {
 			await expect(page.getByText('This week')).toHaveCount(0);
 		} finally {
 			await cleanup();
+		}
+	});
+});
+
+test.describe("The bands' calendars on Home", () => {
+	test('the next practice and gig show on Home and on the band dashboard', async ({ browser }) => {
+		const { page, user, cleanup } = await createSecondUser(browser);
+		const { data: band } = await adminClient
+			.from('bands')
+			.insert({ owner_id: user.id, name: 'Calendar Band' })
+			.select()
+			.single();
+		try {
+			await adminClient
+				.from('band_members')
+				.insert({ band_id: band!.id, user_id: user.id, role: 'owner' });
+			const practiceDay = dateInZone(undefined, 2);
+			const gigDay = dateInZone(undefined, 6);
+			await createBandEvent(band!.id, user.id, {
+				kind: 'practice',
+				starts_on: practiceDay,
+				start_time: '19:00',
+				location: 'Room 4'
+			});
+			await createBandEvent(band!.id, user.id, {
+				kind: 'gig',
+				starts_on: gigDay,
+				location: 'The Crown'
+			});
+
+			await page.goto('/dashboard');
+			const calendar = page.getByTestId('home-calendar');
+			await expect(calendar).toContainText('Practice');
+			await expect(calendar).toContainText(/7:00\s*PM/);
+			await expect(calendar).toContainText('Gig at The Crown');
+			await expect(calendar.getByRole('listitem').first().getByRole('link')).toHaveAttribute(
+				'href',
+				`/bands/${band!.id}/calendar?on=${practiceDay}`
+			);
+			// The band's row knows its next gig even with no setlist on it
+			const bandRow = page.getByRole('link', { name: /Calendar Band/ });
+			await expect(bandRow).not.toContainText('No gig booked');
+			await expect(bandRow).toContainText('Practice');
+
+			await page.goto(`/bands/${band!.id}`);
+			const comingUp = page.getByTestId('band-coming-up');
+			await expect(comingUp).toContainText('Practice');
+			await expect(comingUp).toContainText('Gig at The Crown');
+		} finally {
+			await cleanup();
+			if (band) await adminClient.from('bands').delete().eq('id', band.id);
 		}
 	});
 });

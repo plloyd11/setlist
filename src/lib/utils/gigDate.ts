@@ -31,6 +31,17 @@ export function gigCountdown(date: string, today?: string): string {
 /** Holds the musician's time zone, so a server can tell what day it is for them */
 export const TIME_ZONE_COOKIE = 'tz';
 
+/**
+ * Keeps this browser's time zone in the `tz` cookie, so the server can tell what day it
+ * is here. True when the cookie changed, and the page should load again to use it.
+ */
+export function rememberTimeZone(known: string | null): boolean {
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	if (!zone || zone === known) return false;
+	document.cookie = `${TIME_ZONE_COOKIE}=${encodeURIComponent(zone)};path=/;max-age=31536000;SameSite=Lax`;
+	return true;
+}
+
 export function isTimeZone(zone: string | null | undefined): zone is string {
 	if (!zone) return false;
 	try {

@@ -1,37 +1,24 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
+	import EventRow from '#lib/components/dashboard/EventRow.svelte';
+	import { panel, panelRows } from '#lib/components/practice/practiceStyles.js';
 	import Digits from '#lib/components/ui/Digits.svelte';
 	import TrackCard from '#lib/components/tracks/TrackCard.svelte';
 	import { formatDuration, formatRunTime } from '#lib/utils/duration.js';
+	import { formatGigDate, gigCountdown, rememberTimeZone } from '#lib/utils/gigDate.js';
 
 	let { data } = $props();
 
 	let bandId = $derived(data.band.id);
 
-	function parseGigDate(d: string): Date {
-		const [y, m, day] = d.split('-').map(Number);
-		return new Date(y, m - 1, day);
-	}
+	onMount(() => {
+		// Tell the server which day it is here, or tonight's gig is gone by a US evening
+		if (rememberTimeZone(data.timeZone)) void invalidateAll();
+	});
 
-	function daysUntil(gigDate: string): number {
-		const today = new Date();
-		today.setHours(0, 0, 0, 0);
-		return Math.round((parseGigDate(gigDate).getTime() - today.getTime()) / 86_400_000);
-	}
-
-	function countdownLabel(gigDate: string): string {
-		const days = daysUntil(gigDate);
-		if (days <= 0) return 'Tonight';
-		if (days === 1) return 'Tomorrow';
-		return `In ${days} days`;
-	}
-
-	function gigDateLabel(gigDate: string): string {
-		return parseGigDate(gigDate).toLocaleDateString(undefined, {
-			weekday: 'short',
-			month: 'short',
-			day: 'numeric'
-		});
-	}
+	const countdownLabel = (gigDate: string) => gigCountdown(gigDate, data.today);
+	const gigDateLabel = formatGigDate;
 
 	let hero = $derived(data.hero);
 	let heroDiff = $derived(hero?.target_seconds ? hero.totalSeconds - hero.target_seconds : null);
@@ -206,6 +193,37 @@
 		</div>
 	{/if}
 
+	<!-- What's next on the calendar: practices, gigs, anything booked -->
+	<section class="mt-10" data-testid="band-coming-up">
+		<div class="flex items-baseline justify-between">
+			<h2 class="font-display text-lg text-surface-900 dark:text-surface-100">Coming up</h2>
+			<a
+				href="/bands/{bandId}/calendar"
+				class="hit-44 focus-live rounded text-sm font-medium text-accent-600 hover:underline dark:text-accent-300"
+			>
+				Open calendar
+			</a>
+		</div>
+		{#if data.comingUp.length > 0}
+			<ul class="mt-3 {panel} {panelRows} overflow-hidden">
+				{#each data.comingUp as item (item.id)}
+					<li><EventRow {item} today={data.today} showBand={false} /></li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="mt-3 text-sm text-surface-500 dark:text-surface-300">
+				Nothing booked.
+				<a
+					href="/bands/{bandId}/calendar"
+					class="focus-live rounded font-medium text-accent-600 hover:underline dark:text-accent-300"
+				>
+					Open the calendar
+				</a>
+				to add a practice or a gig, and mark the days you can't make.
+			</p>
+		{/if}
+	</section>
+
 	{#if data.recent.length > 0}
 		<section class="mt-10">
 			<div class="flex items-baseline justify-between">
@@ -316,7 +334,7 @@
 				Share songs
 			</a>
 			<a
-				href="/bands/{bandId}/members"
+				href="/bands/{bandId}/settings#members"
 				class="hit-44 focus-live rounded-lg px-4 py-2 text-sm font-medium text-surface-600 transition-colors hover:bg-surface-100 dark:text-surface-300 dark:hover:bg-surface-800"
 			>
 				Invite members

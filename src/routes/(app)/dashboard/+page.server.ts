@@ -3,21 +3,27 @@ import type { PageServerLoad } from './$types';
 import {
 	DASHBOARD_DATA,
 	type BandSummary,
+	type CalendarItem,
 	type DashboardSet,
 	type DemoActivity,
 	type GigPrep,
 	type ShedSong,
 	type StatusCounts
 } from '#lib/components/dashboard/shared.js';
+import { calendarHref, eventLabel } from '#lib/utils/calendar.js';
 import { TIME_ZONE_COOKIE, isTimeZone, todayInZone } from '#lib/utils/gigDate.js';
 import { loggedSeconds } from '#lib/utils/practiceTime.js';
 import { memberName } from '#lib/utils/memberName.js';
+import { addDays } from '#lib/utils/practiceLog.js';
 import { summarizeSetlistRows } from '#lib/utils/setlistTiming.js';
 
 const MAX_COMING_UP = 3;
 const MAX_RECENT = 4;
 const MAX_DEMOS = 5;
 const MAX_SHED_SONGS = 3;
+const MAX_CALENDAR = 4;
+/** How far ahead the bands' calendars are read, for the list and each band's next gig */
+const CALENDAR_DAYS = 120;
 
 const SET_COLUMNS =
 	'id, name, gig_date, venue, target_seconds, transition_seconds, share_token, band_id';
@@ -54,34 +60,51 @@ export const load: PageServerLoad = async ({
 
 	// RLS scopes these to the user's own rows plus band rows they can access, so the board
 	// covers personal and band gigs alike. Practice rows are only ever the user's own.
-	const [songsRes, setlistsRes, bandsRes, statusesRes, sessionsRes, tracksRes, commentsRes] =
-		await Promise.all([
-			supabase.from('songs').select('duration_seconds').eq('user_id', userId),
-			supabase.from('setlists').select(SET_COLUMNS).order('updated_at', { ascending: false }),
-			supabase.from('bands').select('id, name, band_members(count)').order('name'),
-			supabase
-				.from('song_practice')
-				.select('status, songs(id, title)')
-				.order('updated_at', { ascending: false }),
-			// Eight days covers this week in any time zone; WeekStrip works out which days count
-			supabase
-				.from('practice_sessions')
-				.select('started_at, practice_session_items(practice_seconds, run_seconds)')
-				.gte('started_at', new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()),
-			supabase
-				.from('tracks')
-				.select('id, band_id, title, track_versions(version_number, uploaded_by, created_at)')
-				.order('updated_at', { ascending: false })
-				.limit(MAX_DEMOS * 2),
-			// Comments don't touch a track's updated_at, so they need their own look
-			supabase
-				.from('track_comments')
-				.select(
-					'id, body, timestamp_seconds, author_id, created_at, track_versions!inner(version_number, tracks!inner(id, band_id, title))'
-				)
-				.order('created_at', { ascending: false })
-				.limit(MAX_DEMOS * 2)
-		]);
+	const [
+		songsRes,
+		setlistsRes,
+		bandsRes,
+		statusesRes,
+		sessionsRes,
+		tracksRes,
+		commentsRes,
+		eventsRes
+	] = await Promise.all([
+		supabase.from('songs').select('duration_seconds').eq('user_id', userId),
+		supabase.from('setlists').select(SET_COLUMNS).order('updated_at', { ascending: false }),
+		supabase.from('bands').select('id, name, band_members(count)').order('name'),
+		supabase
+			.from('song_practice')
+			.select('status, songs(id, title)')
+			.order('updated_at', { ascending: false }),
+		// Eight days covers this week in any time zone; WeekStrip works out which days count
+		supabase
+			.from('practice_sessions')
+			.select('started_at, practice_session_items(practice_seconds, run_seconds)')
+			.gte('started_at', new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()),
+		supabase
+			.from('tracks')
+			.select('id, band_id, title, track_versions(version_number, uploaded_by, created_at)')
+			.order('updated_at', { ascending: false })
+			.limit(MAX_DEMOS * 2),
+		// Comments don't touch a track's updated_at, so they need their own look
+		supabase
+			.from('track_comments')
+			.select(
+				'id, body, timestamp_seconds, author_id, created_at, track_versions!inner(version_number, tracks!inner(id, band_id, title))'
+			)
+			.order('created_at', { ascending: false })
+			.limit(MAX_DEMOS * 2),
+		// Every band's calendar is readable to its members, and only to them
+		supabase
+			.from('band_events')
+			.select('id, band_id, kind, title, starts_on, start_time, location, setlist_id')
+			.gte('starts_on', today)
+			.lte('starts_on', addDays(today, CALENDAR_DAYS))
+			.order('starts_on')
+			.order('start_time', { nullsFirst: true })
+			.limit(200)
+	]);
 
 	// An empty board here would tell a working band they've never built a set
 	if (setlistsRes.error) throw error(500, 'Could not load your setlists. Please try again.');
@@ -228,12 +251,41 @@ export const load: PageServerLoad = async ({
 		actor: actorId === userId ? 'You' : memberName(actorId ? profileMap.get(actorId) : null)
 	}));
 
-	const bands: BandSummary[] = bandRows.map((band) => ({
-		id: band.id,
-		name: band.name,
-		memberCount: band.band_members?.[0]?.count ?? 0,
-		nextGigDate: upcoming.find((set) => set.band_id === band.id)?.gig_date ?? null
-	}));
+	// What's on the bands' calendars. A gig whose set is already on the board above says
+	// its date there, so it isn't listed twice.
+	const calendarEvents = eventsRes.data ?? [];
+	const setsOnBoard = new Set(
+		[hero, ...comingUp].filter((set): set is SetRow => !!set).map((set) => set.id)
+	);
+	const calendar: CalendarItem[] = calendarEvents
+		.filter((event) => !(event.setlist_id && setsOnBoard.has(event.setlist_id)))
+		.slice(0, MAX_CALENDAR)
+		.map((event) => ({
+			id: event.id,
+			href: calendarHref(event.band_id, { on: event.starts_on }),
+			kind: event.kind,
+			label: eventLabel(event),
+			date: event.starts_on,
+			time: event.start_time,
+			// "Gig at The Crown" already says where
+			location: event.kind === 'gig' && !event.title ? null : event.location,
+			bandName: bandNames.get(event.band_id) ?? null
+		}));
+
+	const bands: BandSummary[] = bandRows.map((band) => {
+		const setGig = upcoming.find((set) => set.band_id === band.id)?.gig_date ?? null;
+		const ownEvents = calendarEvents.filter((event) => event.band_id === band.id);
+		const eventGig = ownEvents.find((event) => event.kind === 'gig')?.starts_on ?? null;
+		const practice = ownEvents.find((event) => event.kind === 'practice');
+		return {
+			id: band.id,
+			name: band.name,
+			memberCount: band.band_members?.[0]?.count ?? 0,
+			nextGigDate:
+				setGig && eventGig ? (setGig < eventGig ? setGig : eventGig) : (setGig ?? eventGig),
+			nextPractice: practice ? { date: practice.starts_on, time: practice.start_time } : null
+		};
+	});
 
 	return {
 		today,
@@ -248,6 +300,7 @@ export const load: PageServerLoad = async ({
 			seconds: loggedSeconds(row.practice_session_items)
 		})),
 		demos,
+		calendar,
 		bands,
 		songCount: songs.length,
 		librarySeconds: songs.reduce((sum, song) => sum + (song.duration_seconds ?? 0), 0)

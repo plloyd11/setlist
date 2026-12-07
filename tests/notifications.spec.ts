@@ -257,3 +257,114 @@ test.describe('Notifications', () => {
 		}
 	});
 });
+
+test.describe('Calendar notifications', () => {
+	function dayAhead(days: number): string {
+		const when = new Date(Date.now() + days * 86_400_000);
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`;
+	}
+
+	async function calendarNewsFor(userId: string, bandId: string) {
+		const { data } = await adminClient
+			.from('notifications')
+			.select('kind, read_at, actor_id, event_id, detail')
+			.eq('user_id', userId)
+			.eq('band_id', bandId)
+			.like('kind', 'event_%')
+			.order('created_at');
+		return data ?? [];
+	}
+
+	test('booking, moving and calling off a gig tells the band, once each', async ({
+		page,
+		browser,
+		testUser
+	}) => {
+		// Two people and a dozen page loads: about 20s alone, more beside other workers
+		test.setTimeout(60_000);
+		const stamp = Date.now();
+		const band = await createBand(page, testUser.id);
+		const userB = await createSecondUser(browser);
+		const first = dayAhead(8);
+		const second = dayAhead(9);
+		const third = dayAhead(10);
+		try {
+			await join(band.id, userB.user.id);
+			await nameUser(testUser.id, `Pete ${stamp}`);
+
+			// The owner books a gig through the app
+			await page.goto(`/bands/${band.id}/calendar`);
+			await page.getByRole('button', { name: 'Add gig or practice' }).click();
+			const dialog = page.getByRole('dialog');
+			await dialog.getByRole('button', { name: 'Gig', exact: true }).click();
+			await dialog.getByLabel('Date', { exact: true }).fill(first);
+			await dialog.getByLabel(/^Venue/).fill('The Crown');
+			await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+			await expect(dialog).toBeHidden();
+
+			await expect
+				.poll(() => calendarNewsFor(userB.user.id, band.id))
+				.toMatchObject([
+					{ kind: 'event_added', actor_id: testUser.id, detail: { starts_on: first } }
+				]);
+			expect(await calendarNewsFor(testUser.id, band.id)).toEqual([]);
+
+			// B sees it, and it goes to the day
+			await userB.page.goto(`/bands/${band.id}/notifications`);
+			const row = userB.page.getByRole('link', {
+				name: new RegExp(`Pete ${stamp} added a gig on`)
+			});
+			await expect(row).toContainText('The Crown');
+			await expect(row).toHaveAttribute('href', `/bands/${band.id}/calendar?on=${first}`);
+
+			// Opening the calendar is reading it
+			await row.click();
+			await expect
+				.poll(async () => (await calendarNewsFor(userB.user.id, band.id))[0]?.read_at)
+				.not.toBeNull();
+			await expect(userB.page.getByTestId('nav-unread')).toHaveCount(0);
+
+			// Moved twice before B looks: one row, from where B last saw it to where it is now
+			for (const date of [second, third]) {
+				await page.goto(`/bands/${band.id}/calendar?on=${date === second ? first : second}`);
+				await page
+					.getByTestId('day-panel')
+					.getByRole('button', { name: 'Edit Gig at The Crown' })
+					.click();
+				await dialog.getByLabel('Date', { exact: true }).fill(date);
+				await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+				await expect(dialog).toBeHidden();
+			}
+			await expect
+				.poll(async () =>
+					(await calendarNewsFor(userB.user.id, band.id)).filter((n) => n.kind === 'event_moved')
+				)
+				.toMatchObject([{ read_at: null, detail: { starts_on: third, was_starts_on: first } }]);
+
+			// Called off: the unread move gives way to the cancellation
+			await page.goto(`/bands/${band.id}/calendar?on=${third}`);
+			await page
+				.getByTestId('day-panel')
+				.getByRole('button', { name: 'Remove Gig at The Crown' })
+				.click();
+			await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+			await expect
+				.poll(async () =>
+					(await calendarNewsFor(userB.user.id, band.id))
+						.filter((n) => !n.read_at)
+						.map((n) => n.kind)
+				)
+				.toEqual(['event_cancelled']);
+
+			await userB.page.goto(`/bands/${band.id}/notifications`);
+			await expect(
+				userB.page.getByRole('link', { name: new RegExp(`Pete ${stamp} called off the gig on`) })
+			).toBeVisible();
+		} finally {
+			await userB.cleanup();
+			await adminClient.from('profiles').delete().eq('id', testUser.id);
+			await safeDelete('bands', band.id);
+		}
+	});
+});

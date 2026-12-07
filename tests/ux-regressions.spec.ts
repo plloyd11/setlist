@@ -173,7 +173,7 @@ test.describe('People and dead ends', () => {
 	test('a member with no name set is not called a former member', async ({ page, testUser }) => {
 		const band = await createBand(page, testUser.id);
 		try {
-			await page.goto(`/bands/${band.id}/members`);
+			await page.goto(`/bands/${band.id}/settings`);
 			await expect(page.getByText('Former member')).toHaveCount(0);
 			await expect(page.getByRole('link', { name: 'Add your name' })).toBeVisible();
 		} finally {

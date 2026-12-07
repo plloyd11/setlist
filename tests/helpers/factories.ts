@@ -294,3 +294,40 @@ export async function createTrackComment(
 
 	return data;
 }
+
+/**
+ * Put something on a band's calendar via the admin API. Does not navigate. The
+ * calendar's notify trigger can't tell who did it through the service role (there's no
+ * auth.uid()), so it would tell everyone, the creator included: those rows are cleared
+ * here, and specs that test notifications make their events through the app.
+ */
+export async function createBandEvent(
+	bandId: string,
+	userId: string,
+	overrides?: Record<string, unknown>
+) {
+	const event = {
+		band_id: bandId,
+		created_by: userId,
+		kind: 'practice',
+		starts_on: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+		...overrides
+	};
+	const { data, error } = await adminClient.from('band_events').insert(event).select().single();
+	if (error) throw new Error(`Factory createBandEvent failed: ${error.message}`);
+	await adminClient.from('notifications').delete().eq('event_id', data.id);
+	return data;
+}
+
+/** Mark days a member can't make (YYYY-MM-DD each). Does not navigate. */
+export async function markDaysOut(
+	bandId: string,
+	userId: string,
+	days: string[],
+	note: string | null = null
+) {
+	const { error } = await adminClient
+		.from('band_unavailable_days')
+		.insert(days.map((day) => ({ band_id: bandId, user_id: userId, day, note })));
+	if (error) throw new Error(`Factory markDaysOut failed: ${error.message}`);
+}

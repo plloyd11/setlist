@@ -1,13 +1,12 @@
 import type { PageServerLoad } from './$types';
+import type { CalendarItem } from '#lib/components/dashboard/shared.js';
 import type { Setlist } from '#lib/types/database.js';
+import { calendarHref, eventLabel } from '#lib/utils/calendar.js';
+import { TIME_ZONE_COOKIE, isTimeZone, todayInZone } from '#lib/utils/gigDate.js';
 import { summarizeSetlistRows } from '#lib/utils/setlistTiming.js';
 
-// gig_date is a date-only string; parse as local midnight so countdown
-// math doesn't drift across timezones (same rule as the dashboard board)
-function parseGigDate(d: string): Date {
-	const [y, m, day] = d.split('-').map(Number);
-	return new Date(y, m - 1, day);
-}
+/** What's next on the calendar, under the board */
+const MAX_COMING_UP = 3;
 
 interface BandTrack {
 	id: string;
@@ -25,9 +24,14 @@ interface BandTrack {
 	uploaderProfile: { id: string; display_name: string | null; logo_url: string | null } | null;
 }
 
-export const load: PageServerLoad = async ({ params, locals: { supabase } }) => {
-	// All four queries are independent — run them concurrently
-	const [setlistsRes, membersRes, bandSongsRes, tracksRes] = await Promise.all([
+export const load: PageServerLoad = async ({ params, cookies, locals: { supabase } }) => {
+	// Gig dates mean the day where the band is, not where this server runs (UTC)
+	const zoneCookie = cookies.get(TIME_ZONE_COOKIE);
+	const timeZone = isTimeZone(zoneCookie) ? zoneCookie : null;
+	const today = todayInZone(timeZone);
+
+	// The queries are independent: run them concurrently
+	const [setlistsRes, membersRes, bandSongsRes, tracksRes, eventsRes] = await Promise.all([
 		supabase
 			.from('setlists')
 			.select('*')
@@ -45,17 +49,24 @@ export const load: PageServerLoad = async ({ params, locals: { supabase } }) => 
 			)
 			.eq('band_id', params.id)
 			.order('updated_at', { ascending: false })
-			.limit(3)
+			.limit(3),
+		supabase
+			.from('band_events')
+			.select('id, band_id, kind, title, starts_on, start_time, location')
+			.eq('band_id', params.id)
+			.gte('starts_on', today)
+			.order('starts_on')
+			.order('start_time', { nullsFirst: true })
+			.limit(MAX_COMING_UP)
 	]);
 
 	const setlists = (setlistsRes.data ?? []) as Setlist[];
 
 	// The board: nearest upcoming gig, else the most recently updated setlist
-	const todayStart = new Date();
-	todayStart.setHours(0, 0, 0, 0);
+	// Gig dates sort as plain YYYY-MM-DD strings
 	const upcoming = setlists
-		.filter((s) => s.gig_date && parseGigDate(s.gig_date) >= todayStart)
-		.sort((a, b) => parseGigDate(a.gig_date!).getTime() - parseGigDate(b.gig_date!).getTime());
+		.filter((s) => s.gig_date && s.gig_date >= today)
+		.sort((a, b) => a.gig_date!.localeCompare(b.gig_date!));
 	const hero = upcoming[0] ?? setlists[0] ?? null;
 	const recent = setlists.filter((s) => s.id !== hero?.id).slice(0, 4);
 
@@ -120,7 +131,22 @@ export const load: PageServerLoad = async ({ params, locals: { supabase } }) => 
 		return sum + (song?.duration_seconds ?? 0);
 	}, 0);
 
+	const comingUp: CalendarItem[] = (eventsRes.data ?? []).map((event) => ({
+		id: event.id,
+		href: calendarHref(params.id, { on: event.starts_on }),
+		kind: event.kind,
+		label: eventLabel(event),
+		date: event.starts_on,
+		time: event.start_time,
+		// "Gig at The Crown" already says where
+		location: event.kind === 'gig' && !event.title ? null : event.location,
+		bandName: null
+	}));
+
 	return {
+		today,
+		timeZone,
+		comingUp,
 		hero: hero ? withTotals(hero) : null,
 		heroIsUpcoming: !!upcoming[0],
 		recent: recent.map(withTotals),

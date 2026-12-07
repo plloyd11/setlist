@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
+import { keepGigFields, setlistGig } from '#lib/server/calendar.js';
 
 export const load: PageServerLoad = async ({ params, locals: { supabase, safeGetSession } }) => {
 	const { session } = await safeGetSession();
@@ -9,7 +10,7 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 
 	// The three queries are independent — run them concurrently instead of as
 	// a waterfall. The setlist result still gates the 404.
-	const [{ data: setlist }, { data: setlistSongs }, { data: bandSongs }] = await Promise.all([
+	const [{ data: setlist }, { data: setlistSongs }, { data: bandSongs }, gig] = await Promise.all([
 		supabase
 			.from('setlists')
 			.select('*')
@@ -28,7 +29,9 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 			.from('band_songs')
 			.select('song_id, songs(id, title, duration_seconds, notes)')
 			.eq('band_id', params.id)
-			.order('songs(title)')
+			.order('songs(title)'),
+		// A set on a calendar gig takes its date and venue from there
+		setlistGig(supabase, params.setlistId)
 	]);
 
 	if (!setlist) {
@@ -41,7 +44,8 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 	return {
 		setlist,
 		setlistSongs: setlistSongs ?? [],
-		songs: librarySongs
+		songs: librarySongs,
+		gig
 	};
 };
 
@@ -60,12 +64,19 @@ export const actions: Actions = {
 		const updates: Record<string, unknown> = {};
 		if (formData.has('gig_date')) updates.gig_date = gig_date;
 		if (formData.has('venue')) updates.venue = venue;
+
 		if (formData.has('name') && name) updates.name = name;
 		if (formData.has('target_seconds')) {
 			updates.target_seconds = target_seconds_str ? parseInt(target_seconds_str, 10) || null : null;
 		}
 		if (formData.has('transition_seconds')) {
 			updates.transition_seconds = parseInt(transition_seconds_str, 10) || 0;
+		}
+
+		// The calendar is the one place an attached gig's date and venue change: a second
+		// one here would leave the two disagreeing
+		if (!(await keepGigFields(supabase, params.setlistId, updates))) {
+			return fail(409, { error: 'This set is on a calendar gig: change its date there' });
 		}
 
 		const { error: updateError } = await supabase

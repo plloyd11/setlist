@@ -56,6 +56,22 @@ export async function markDemoRead(trackId: string) {
 	if (!error) await refreshNotifications();
 }
 
+/** The calendar's kinds. A called-off event's rows have no event left to point at. */
+const CALENDAR_KINDS = ['event_added', 'event_moved', 'event_cancelled'];
+
+/** Opening a band's calendar is seeing what's been booked, moved and called off */
+export async function markCalendarRead(bandId: string) {
+	if (!client || !userId) return;
+	const { error } = await client
+		.from('notifications')
+		.update({ read_at: new Date().toISOString() })
+		.eq('user_id', userId)
+		.eq('band_id', bandId)
+		.in('kind', CALENDAR_KINDS)
+		.is('read_at', null);
+	if (!error) await refreshNotifications();
+}
+
 /** A badge's text: the count, capped where it stops meaning anything */
 export function badgeText(count: number): string {
 	return count > 99 ? '99+' : String(count);

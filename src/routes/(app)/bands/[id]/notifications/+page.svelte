@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { refreshNotifications } from '#lib/stores/notifications.svelte.js';
+	import type { EventNotificationDetail, EventNotificationKind } from '#lib/types/database.js';
+	import { formatEventTime } from '#lib/utils/calendar.js';
 	import { formatDuration } from '#lib/utils/duration.js';
+	import { formatGigDate } from '#lib/utils/gigDate.js';
 	import { UNNAMED_MEMBER, memberName } from '#lib/utils/memberName.js';
 	import { timeAgo } from '#lib/utils/mentions.js';
 
@@ -13,6 +16,29 @@
 		reply: 'replied to you on',
 		comment: 'commented on'
 	} as const;
+
+	const NOUN = { gig: 'gig', practice: 'practice', other: 'event' } as const;
+
+	/** The calendar's news, to follow the name: "Sam moved the practice to Tue, Dec 15" */
+	function eventHeadline(kind: EventNotificationKind, detail: EventNotificationDetail): string {
+		const noun = NOUN[detail.kind];
+		const date = formatGigDate(detail.starts_on);
+		if (kind === 'event_added') return `added a ${noun} on ${date}`;
+		if (kind === 'event_cancelled') return `called off the ${noun} on ${date}`;
+		const moved =
+			detail.was_starts_on !== detail.starts_on || detail.was_start_time !== detail.start_time;
+		return moved ? `moved the ${noun} to ${date}` : `changed the ${noun} on ${date}`;
+	}
+
+	/** Under it: what, when and where, and on a move, when it was */
+	function eventDetails(kind: EventNotificationKind, detail: EventNotificationDetail): string {
+		const parts = [detail.title, formatEventTime(detail.start_time), detail.location];
+		if (kind === 'event_moved' && detail.was_starts_on) {
+			const wasTime = formatEventTime(detail.was_start_time);
+			parts.push(`was ${formatGigDate(detail.was_starts_on)}${wasTime ? `, ${wasTime}` : ''}`);
+		}
+		return parts.filter(Boolean).join(' · ');
+	}
 
 	let unread = $derived(data.notifications.filter((n) => n.unread).length);
 	let marking = $state(false);
@@ -63,14 +89,23 @@
 		>
 			<p class="font-display text-xl text-surface-900 dark:text-surface-100">Nothing yet</p>
 			<p class="mt-1 max-w-prose text-sm text-surface-500 dark:text-surface-300">
-				When a bandmate comments on a demo, replies to you or tags you with an @, it shows up here.
+				When a bandmate comments on a demo, replies to you or tags you with an @, or books, moves or
+				calls off something on the calendar, it shows up here.
 			</p>
-			<a
-				href="/bands/{data.band.id}/demos"
-				class="focus-live mt-4 inline-flex min-h-11 items-center rounded-lg bg-accent-500 px-4 font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-accent-600"
-			>
-				Open demos
-			</a>
+			<div class="mt-4 flex flex-wrap gap-2">
+				<a
+					href="/bands/{data.band.id}/demos"
+					class="focus-live inline-flex min-h-11 items-center rounded-lg bg-accent-500 px-4 font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-accent-600"
+				>
+					Open demos
+				</a>
+				<a
+					href="/bands/{data.band.id}/calendar"
+					class="focus-live inline-flex min-h-11 items-center rounded-lg border border-surface-300 px-4 text-sm font-medium text-surface-700 transition-colors duration-150 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700"
+				>
+					Open calendar
+				</a>
+			</div>
 		</div>
 	{:else}
 		<!-- Rows, not cards: hairlines on the page, as in the song library -->
@@ -114,23 +149,36 @@
 							>
 								<span>
 									<span class="font-semibold">{who}</span>
-									{DID[item.kind]}
-									<span class="font-semibold">{item.demoTitle}</span>
+									{#if item.type === 'event'}
+										{eventHeadline(item.kind, item.detail)}
+									{:else}
+										{DID[item.kind]}
+										<span class="font-semibold">{item.demoTitle}</span>
+									{/if}
 								</span>
 								<span class="text-xs text-surface-500 dark:text-surface-300">
 									{timeAgo(item.createdAt)}
 								</span>
 							</span>
-							<span class="mt-0.5 line-clamp-2 text-sm text-surface-600 dark:text-surface-300">
-								{#if item.timestampSeconds !== null}
-									<span
-										class="mr-1 rounded bg-accent-100 px-1.5 py-0.5 text-xs font-semibold text-accent-800 dark:bg-accent-900/40 dark:text-accent-300"
-									>
-										{formatDuration(Math.round(item.timestampSeconds))}
+							{#if item.type === 'event'}
+								{@const details = eventDetails(item.kind, item.detail)}
+								{#if details}
+									<span class="mt-0.5 block text-sm text-surface-600 dark:text-surface-300">
+										{details}
 									</span>
 								{/if}
-								{item.body}
-							</span>
+							{:else}
+								<span class="mt-0.5 line-clamp-2 text-sm text-surface-600 dark:text-surface-300">
+									{#if item.timestampSeconds !== null}
+										<span
+											class="mr-1 rounded bg-accent-100 px-1.5 py-0.5 text-xs font-semibold text-accent-800 dark:bg-accent-900/40 dark:text-accent-300"
+										>
+											{formatDuration(Math.round(item.timestampSeconds))}
+										</span>
+									{/if}
+									{item.body}
+								</span>
+							{/if}
 						</span>
 					</a>
 				</li>

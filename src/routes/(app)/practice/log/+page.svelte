@@ -21,7 +21,7 @@
 	} from '#lib/components/practice/practiceStyles.js';
 	import { formatDuration } from '#lib/utils/duration.js';
 	import type { FreeLink } from '#lib/utils/freePlay.js';
-	import { TIME_ZONE_COOKIE } from '#lib/utils/gigDate.js';
+	import { rememberTimeZone } from '#lib/utils/gigDate.js';
 	import { KIND_NAMES, type LogKind } from '#lib/utils/practiceLog.js';
 	import { formatPracticeTime } from '#lib/utils/practiceTime.js';
 
@@ -30,11 +30,7 @@
 	onMount(() => {
 		// Tell the server which day it is here, or an evening's practice in the US lands
 		// on tomorrow's bar
-		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		if (zone && zone !== data.timeZone) {
-			document.cookie = `${TIME_ZONE_COOKIE}=${encodeURIComponent(zone)};path=/;max-age=31536000;SameSite=Lax`;
-			invalidateAll();
-		}
+		if (rememberTimeZone(data.timeZone)) invalidateAll();
 	});
 
 	// One type on its own: the board's legend sets it, and the lists below follow

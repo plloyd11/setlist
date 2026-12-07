@@ -1,9 +1,40 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import type { NotificationKind } from '#lib/types/database.js';
+import type {
+	CommentNotificationKind,
+	EventNotificationDetail,
+	EventNotificationKind
+} from '#lib/types/database.js';
+import { calendarHref } from '#lib/utils/calendar.js';
 
 /** A band's worth of recent news. Older than this has scrolled out of anyone's interest. */
 const SHOWN = 100;
+
+const EVENT_KINDS: readonly string[] = ['event_added', 'event_moved', 'event_cancelled'];
+
+type Actor = { id: string; display_name: string | null; logo_url: string | null } | null;
+
+interface Base {
+	id: string;
+	unread: boolean;
+	createdAt: string;
+	actor: Actor;
+	href: string;
+}
+
+interface CommentItem extends Base {
+	type: 'comment';
+	kind: CommentNotificationKind;
+	demoTitle: string;
+	body: string;
+	timestampSeconds: number | null;
+}
+
+interface EventItem extends Base {
+	type: 'event';
+	kind: EventNotificationKind;
+	detail: EventNotificationDetail;
+}
 
 export const load: PageServerLoad = async ({ params, locals: { supabase, safeGetSession } }) => {
 	const { session } = await safeGetSession();
@@ -13,7 +44,7 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 	const { data: rows, error: loadError } = await supabase
 		.from('notifications')
 		.select(
-			'id, kind, read_at, created_at, actor_id, track_id, comment_id, tracks(title), track_comments(body, timestamp_seconds, track_versions(version_number))'
+			'id, kind, read_at, created_at, actor_id, track_id, comment_id, detail, tracks(title), track_comments(body, timestamp_seconds, track_versions(version_number))'
 		)
 		.eq('band_id', params.id)
 		.eq('user_id', session.user.id)
@@ -38,31 +69,51 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 		} | null;
 	};
 
-	return {
-		notifications: (rows ?? []).flatMap((row) => {
-			const { tracks: track, track_comments: comment } = row as unknown as Joined;
-			// Both go with the row when they're deleted, so this is only a race
-			if (!track || !comment) return [];
+	const notifications = (rows ?? []).flatMap<CommentItem | EventItem>((row) => {
+		const base = {
+			id: row.id as string,
+			unread: row.read_at === null,
+			createdAt: row.created_at as string,
+			actor: row.actor_id ? (profileMap.get(row.actor_id) ?? null) : null
+		};
+
+		// The calendar's news carries its own snapshot, so a called-off gig still reads right
+		if (EVENT_KINDS.includes(row.kind)) {
+			const detail = row.detail as EventNotificationDetail | null;
+			if (!detail) return [];
 			return [
 				{
-					id: row.id as string,
-					kind: row.kind as NotificationKind,
-					unread: row.read_at === null,
-					createdAt: row.created_at as string,
-					actor: row.actor_id ? (profileMap.get(row.actor_id) ?? null) : null,
-					demoTitle: track.title,
-					body: comment.body,
-					timestampSeconds: comment.timestamp_seconds,
-					href: `/bands/${params.id}/demos/${row.track_id}?${new URLSearchParams({
-						...(comment.track_versions
-							? { version: String(comment.track_versions.version_number) }
-							: {}),
-						comment: row.comment_id
-					})}`
+					...base,
+					type: 'event' as const,
+					kind: row.kind as EventNotificationKind,
+					detail,
+					href: calendarHref(params.id, { on: detail.starts_on })
 				}
 			];
-		})
-	};
+		}
+
+		const { tracks: track, track_comments: comment } = row as unknown as Joined;
+		// Both go with the row when they're deleted, so this is only a race
+		if (!track || !comment || !row.comment_id) return [];
+		return [
+			{
+				...base,
+				type: 'comment' as const,
+				kind: row.kind as CommentNotificationKind,
+				demoTitle: track.title,
+				body: comment.body,
+				timestampSeconds: comment.timestamp_seconds,
+				href: `/bands/${params.id}/demos/${row.track_id}?${new URLSearchParams({
+					...(comment.track_versions
+						? { version: String(comment.track_versions.version_number) }
+						: {}),
+					comment: row.comment_id
+				})}`
+			}
+		];
+	});
+
+	return { notifications };
 };
 
 export const actions: Actions = {

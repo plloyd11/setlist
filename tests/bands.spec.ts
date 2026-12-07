@@ -18,8 +18,8 @@ test.describe('Band creation (BAND-01)', () => {
 		// Redirects to /bands/[id]
 		await expect(page).toHaveURL(/\/bands\/.+/);
 
-		// Band workspace nav rendered (exact: "Invite Members" also matches)
-		await expect(page.getByRole('link', { name: 'Members', exact: true })).toBeVisible();
+		// Band workspace nav rendered (exact: the dashboard's "Open calendar" also matches)
+		await expect(page.getByRole('link', { name: 'Calendar', exact: true })).toBeVisible();
 
 		// Cleanup: extract band ID from URL
 		const bandId = page.url().split('/bands/')[1].split('/')[0].split('?')[0];
@@ -36,8 +36,9 @@ test.describe('Band invite flow (BAND-02, BAND-03)', () => {
 		// User A creates band via factory (faster setup)
 		const band = await createBand(page, testUser.id);
 
-		// User A generates invite link
+		// User A generates invite link. Members live in Settings; the old page sends you there.
 		await page.goto(`/bands/${band.id}/members`);
+		await expect(page).toHaveURL(new RegExp(`/bands/${band.id}/settings#members$`));
 		await page.getByRole('button', { name: /generate invite link/i }).click();
 
 		const inviteInput = page.locator('#invite-url-input');

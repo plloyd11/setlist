@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
+import { keepGigFields, setlistGig } from '#lib/server/calendar.js';
 
 export const load: PageServerLoad = async ({ params, locals: { supabase, safeGetSession } }) => {
 	const { session } = await safeGetSession();
@@ -40,7 +41,9 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 		setlist,
 		setlistSongs: setlistSongs ?? [],
 		songs: songs ?? [],
-		profile
+		profile,
+		// A band set its creator opens here is still the calendar's to date
+		gig: setlist.band_id ? await setlistGig(supabase, params.id) : null
 	};
 };
 
@@ -65,6 +68,10 @@ export const actions: Actions = {
 		}
 		if (formData.has('transition_seconds')) {
 			updates.transition_seconds = parseInt(transition_seconds_str, 10) || 0;
+		}
+
+		if (!(await keepGigFields(supabase, params.id, updates))) {
+			return fail(409, { error: 'This set is on a calendar gig: change its date there' });
 		}
 
 		const { error: updateError } = await supabase
