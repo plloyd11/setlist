@@ -289,12 +289,7 @@ export function createStage(
 	// ---- Backline and lights ----
 	const materials = createMaterials();
 	let renderStill = () => {};
-	stage.add(
-		buildBackline(
-			materials,
-			kickHead(() => renderStill())
-		)
-	);
+	stage.add(buildBackline(materials, kickHead()));
 	const rig = createLightingRig(stage, materials.steel);
 
 	// Front of house: a soft warm key and a cooler fill, so the gear has faces

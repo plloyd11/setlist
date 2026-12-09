@@ -149,9 +149,11 @@ test.describe('Rig page', () => {
 			await page.keyboard.press('Enter');
 			await expect(saved.getByRole('button', { name: 'Load Plexi crunch' })).toBeVisible();
 
-			// The practice panel offers the saved rigs, and a way to this page and back
+			// The practice panel offers the saved rigs (under All controls), and a way to
+			// this page and back
 			await page.goto(`/songs/${song.id}/practice`);
 			const panel = page.getByRole('region', { name: 'Rig', exact: true });
+			await panel.getByRole('button', { name: 'All controls' }).click();
 			const preset = panel.getByRole('combobox', { name: 'Saved rig' });
 			await expect(preset.locator('option:checked')).toHaveText('Plexi crunch');
 			await expect(panel.getByRole('button', { name: 'Monitor' })).toHaveAttribute(
@@ -339,10 +341,11 @@ test.describe('Rig page', () => {
 			await page.keyboard.press('ArrowUp');
 			await expect(twoMics).toHaveAttribute('aria-pressed', 'true');
 
-			// The practice panel shows the second IR and the blend once there is one,
-			// and can drop it
+			// The practice panel shows the second IR and the blend once there is one
+			// (under All controls), and can drop it
 			await page.goto(`/songs/${song.id}/practice`);
 			const panel = page.getByRole('region', { name: 'Rig', exact: true });
+			await panel.getByRole('button', { name: 'All controls' }).click();
 			const panelSecond = panel.getByRole('combobox', { name: 'Second IR', exact: true });
 			await expect(panelSecond.locator('option:checked')).toHaveText('V30 R121');
 			await expect(panel.getByRole('slider', { name: 'Blend' })).toHaveAttribute(

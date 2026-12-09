@@ -1,8 +1,9 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import type { SongAudio, SongFile } from '#lib/types/database.js';
+import type { SongAudio, SongFile, TabSyncMap } from '#lib/types/database.js';
 import { safeInternalPath } from '#lib/utils/safeRedirect.js';
 import { signAll } from '#lib/server/songMedia.js';
+import { parseTabSync } from '#lib/server/tabSync.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -80,7 +81,7 @@ export const load: PageServerLoad = async ({
 	// Internal-path check so ?from= can't bounce users to another origin
 	const backHref = safeInternalPath(url.searchParams.get('from'), '/songs');
 
-	const [{ data: practice }, { count: bandLinks }] = await Promise.all([
+	const [{ data: practice }, { count: bandLinks }, { data: syncMaps }] = await Promise.all([
 		supabase
 			.from('song_practice')
 			.select('status, note')
@@ -90,6 +91,12 @@ export const load: PageServerLoad = async ({
 		supabase
 			.from('band_songs')
 			.select('song_id', { count: 'exact', head: true })
+			.eq('song_id', params.id),
+		// Tabs lined up with the mixes. Shared like the charts; a tab that can't be
+		// lined up still opens, so a failure here just means none.
+		supabase
+			.from('tab_sync_maps')
+			.select('song_file_id, song_audio_id, song_id, points, updated_by, updated_at')
 			.eq('song_id', params.id)
 	]);
 
@@ -99,6 +106,7 @@ export const load: PageServerLoad = async ({
 		charts: files.map((f) => ({ ...f, signedUrl: fileUrls.get(f.storage_path) ?? null })),
 		backHref,
 		practice: practice ?? null,
+		tabSyncMaps: (syncMaps ?? []) as TabSyncMap[],
 		// A timed run changes this song for someone else too: the app warns first
 		isShared: song.user_id !== session.user.id || (bandLinks ?? 0) > 0
 	};
@@ -141,6 +149,42 @@ export const actions: Actions = {
 		);
 		if (upsertError) return fail(500, { error: 'Could not save status' });
 		return { status };
+	},
+
+	/** Line a chart up with a mix, for everyone who can see the song. No points clears it. */
+	saveTabSync: async ({ params, request, locals: { supabase, safeGetSession } }) => {
+		const { session } = await safeGetSession();
+		if (!session) return fail(401, { error: 'Not authenticated' });
+		if (!UUID_RE.test(params.id)) return fail(404, { error: 'Song not found' });
+
+		const sync = parseTabSync(await request.formData());
+		if (!sync) return fail(400, { error: 'Invalid sync map' });
+
+		if (sync.points.length === 0) {
+			const { error: deleteError } = await supabase
+				.from('tab_sync_maps')
+				.delete()
+				.eq('song_file_id', sync.songFileId)
+				.eq('song_audio_id', sync.songAudioId)
+				.eq('song_id', params.id);
+			if (deleteError) return fail(500, { error: 'Could not clear the sync' });
+			return { cleared: true };
+		}
+
+		// RLS holds this to songs the caller can see, and the chart and mix to this song
+		const { error: upsertError } = await supabase.from('tab_sync_maps').upsert(
+			{
+				song_file_id: sync.songFileId,
+				song_audio_id: sync.songAudioId,
+				song_id: params.id,
+				points: sync.points,
+				updated_by: session.user.id,
+				updated_at: new Date().toISOString()
+			},
+			{ onConflict: 'song_file_id,song_audio_id' }
+		);
+		if (upsertError) return fail(500, { error: 'Could not save the sync' });
+		return { saved: true };
 	},
 
 	applyLength: async ({ params, request, locals: { supabase, safeGetSession } }) => {

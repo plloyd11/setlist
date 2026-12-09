@@ -82,55 +82,62 @@
 	}
 </script>
 
+<!-- One quiet row: it's the song's length, not a second practice clock. The stopwatch only
+     shows while a run is being timed, and a run that differs offers to become the length. -->
 <section
-	aria-label="Time a run"
-	class="rounded-xl border border-surface-200 bg-surface-50 px-4 py-3 dark:border-surface-700 dark:bg-surface-800"
+	aria-label="Song length"
+	class="rounded-xl border border-surface-200 bg-surface-50 px-4 py-2 dark:border-surface-700 dark:bg-surface-800"
 >
-	<div class="flex items-center justify-between gap-3">
-		<div>
-			<h2
-				class="flex items-center gap-1.5 text-label text-surface-500 uppercase dark:text-surface-300"
-			>
-				Time a run
-				{#if running}
-					<span
-						class="h-1.5 w-1.5 rounded-full bg-neon-600 shadow-glow-neon dark:bg-neon-400"
-						aria-hidden="true"
-					></span>
-				{/if}
-			</h2>
-			<p
-				role="timer"
-				class="font-display text-2xl font-bold text-surface-900 dark:text-surface-100"
-			>
-				<Digits value={formatDuration(Math.floor(elapsed))} />
-			</p>
-		</div>
-		<button
-			type="button"
-			onclick={toggle}
-			aria-pressed={running}
-			class="focus-live min-h-11 rounded-lg border border-surface-300 px-4 text-sm font-medium text-surface-700 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-300 dark:hover:bg-surface-700"
-		>
-			{running ? 'Stop timing' : 'Start timing'}
-		</button>
-	</div>
-	{#if measured !== null && measured !== lengthSeconds}
-		<div class="mt-2 flex items-center justify-between gap-3">
-			<p class="text-sm text-surface-600 dark:text-surface-300">
-				Listed as {formatDuration(lengthSeconds)}
-			</p>
+	<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+		<p class="flex min-w-0 items-center gap-1.5 text-sm text-surface-600 dark:text-surface-300">
+			{#if running}
+				<span
+					class="h-1.5 w-1.5 shrink-0 rounded-full bg-neon-600 shadow-glow-neon dark:bg-neon-400"
+					aria-hidden="true"
+				></span>
+				<span class="sr-only">Timing a run:</span>
+				<span role="timer" class="font-medium text-surface-900 dark:text-surface-100">
+					<Digits value={formatDuration(Math.floor(elapsed))} />
+				</span>
+			{:else if measured !== null}
+				<span>
+					Ran <span class="font-medium text-surface-900 dark:text-surface-100"
+						>{formatDuration(measured)}</span
+					>
+					· {measured === lengthSeconds
+						? 'matches the listing'
+						: `listed ${formatDuration(lengthSeconds)}`}
+				</span>
+			{:else}
+				<span>
+					Length <span class="font-medium text-surface-900 dark:text-surface-100"
+						>{formatDuration(lengthSeconds)}</span
+					>
+				</span>
+			{/if}
+		</p>
+		<div class="flex shrink-0 items-center gap-2">
+			{#if measured !== null && measured !== lengthSeconds && !running}
+				<button
+					type="button"
+					onclick={apply}
+					class="focus-live min-h-11 rounded-lg bg-accent-500 px-3 text-sm font-semibold text-white shadow-sm hover:bg-accent-600"
+				>
+					Use {formatDuration(measured)}
+				</button>
+			{/if}
 			<button
 				type="button"
-				onclick={apply}
-				class="focus-live min-h-11 rounded-lg bg-accent-500 px-3 text-sm font-semibold text-white shadow-sm hover:bg-accent-600"
+				onclick={toggle}
+				aria-pressed={running}
+				class="focus-live min-h-11 rounded-lg px-3 text-sm font-medium text-surface-600 hover:bg-surface-100 hover:text-surface-800 dark:text-surface-300 dark:hover:bg-surface-700 dark:hover:text-surface-100"
 			>
-				Use {formatDuration(measured)}
+				{running ? 'Stop timing' : 'Time a run'}
 			</button>
 		</div>
-	{/if}
+	</div>
 	{#if error}
-		<p role="alert" class="mt-2 text-sm text-danger-600 dark:text-danger-300">{error}</p>
+		<p role="alert" class="mt-1 text-sm text-danger-600 dark:text-danger-300">{error}</p>
 	{/if}
 </section>
 

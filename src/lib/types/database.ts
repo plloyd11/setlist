@@ -135,6 +135,26 @@ export interface SongFile {
 	created_at: string;
 }
 
+/** Where a bar lands in a recording: alphaTab's FlatSyncPoint */
+export interface TabSyncPoint {
+	barIndex: number;
+	/** 0 to 1 through the bar */
+	barPosition: number;
+	/** Which pass through the bar, for repeats: 0 the first time */
+	barOccurence: number;
+	millisecondOffset: number;
+}
+
+/** A chart lined up with one mix of the song, shared by everyone who can see it */
+export interface TabSyncMap {
+	song_file_id: string;
+	song_audio_id: string;
+	song_id: string;
+	points: TabSyncPoint[];
+	updated_by: string | null;
+	updated_at: string;
+}
+
 export interface Track {
 	id: string;
 	band_id: string;

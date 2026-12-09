@@ -6,6 +6,7 @@
 	import TourOverlay from '#lib/components/tour/TourOverlay.svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { footswitch } from '#lib/stores/footswitch.svelte.js';
 	import { freePlay } from '#lib/stores/freePlay.svelte.js';
 	import { connectNotifications, refreshNotifications } from '#lib/stores/notifications.svelte.js';
 	import { rig } from '#lib/utils/rig.svelte.js';
@@ -26,6 +27,11 @@
 		connectNotifications(userId ? data.supabase : null, userId ?? null);
 	});
 	afterNavigate(() => void refreshNotifications());
+
+	// A page turner or MIDI pedal is listened for everywhere: the rig's pedals work on any page
+	$effect(() => {
+		footswitch.connect();
+	});
 
 	// A free play timer keeps going from page to page, and shows on each of them
 	$effect(() => {

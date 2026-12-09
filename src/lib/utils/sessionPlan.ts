@@ -24,6 +24,10 @@ export interface SessionItem {
 	status: string | null;
 	hasAudio: boolean;
 	hasChart: boolean;
+	/** A song on the next gig's set */
+	forGig?: boolean;
+	/** Whole days since a gig song was last practiced; null if it never has been */
+	lastPracticedDays?: number | null;
 }
 
 export type SessionStep = SessionItem & { seconds: number };
@@ -33,7 +37,7 @@ export interface SessionPools {
 	warmUps: SessionItem[];
 	/** Longest since you practiced them first */
 	techniques: SessionItem[];
-	/** Songs you've flagged first, then the next gig's */
+	/** The next gig's and the ones you've flagged, in the order `orderSongPool` gives */
 	songs: SessionItem[];
 }
 

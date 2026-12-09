@@ -19,6 +19,7 @@
 		type SavedSection
 	} from '#lib/utils/practicePrefs.js';
 	import type { PracticeAction } from '#lib/utils/practiceKeys.js';
+	import type { RecordingClock } from '#lib/utils/tabFollow.js';
 	import {
 		markAt,
 		moveBoundary,
@@ -422,6 +423,34 @@
 	export function restart() {
 		player?.seekTo(0);
 		void player?.play();
+	}
+
+	/**
+	 * The recording's clock, for a tab that follows it. Reads through to whichever mix
+	 * is on the player, so ask again each time: a new mix is a new player.
+	 */
+	export function clock(): RecordingClock | null {
+		const current = player;
+		if (!current || !currentVariant || !playerReady) return null;
+		return {
+			variantId: currentVariant.id,
+			getTime: () => current.getTime(),
+			isPlaying: () => current.isPlaying(),
+			getRate: () => speed,
+			getDuration: () => current.getDuration(),
+			seekTo: (seconds) => current.seekTo(seconds)
+		};
+	}
+
+	/**
+	 * For a footswitch: back to the top of the loop, lead-in and all, when one's armed,
+	 * or else the top of the track, and play. One pedal for "again".
+	 */
+	export function rewind() {
+		if (!player) return;
+		if (loopEnabled && loop) player.seekToLoopStart();
+		else player.seekTo(0);
+		void player.play();
 	}
 
 	/**

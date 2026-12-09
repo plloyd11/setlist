@@ -14,7 +14,8 @@ export type PracticeAction =
 	| `section${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
 	| 'nextSong'
 	| 'previousSong'
-	| 'toggleMetronome';
+	| 'toggleMetronome'
+	| 'toggleTuner';
 
 /**
  * Which practice shortcut, if any, a window-level keydown means. Focus usually
@@ -77,6 +78,9 @@ export function practiceShortcut(e: KeyboardEvent): PracticeAction | null {
 		case 'm':
 		case 'M':
 			return 'toggleMetronome';
+		case 't':
+		case 'T':
+			return 'toggleTuner';
 		default:
 			return null;
 	}

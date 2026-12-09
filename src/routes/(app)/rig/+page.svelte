@@ -19,6 +19,8 @@
 	import RigMeter from '#lib/components/rig/RigMeter.svelte';
 	import RigPresets from '#lib/components/rig/RigPresets.svelte';
 	import RigUnit from '#lib/components/rig/RigUnit.svelte';
+	import TunerReadout from '#lib/components/rig/TunerReadout.svelte';
+	import TunerSwitch from '#lib/components/rig/TunerSwitch.svelte';
 	import {
 		HIGH_CUT,
 		INPUT_DB,
@@ -413,6 +415,30 @@
 							format={formatDb}
 							onchange={(v) => rig.setInputDb(v)}
 						/>
+					</div>
+				</RigUnit>
+
+				<!-- Straight after the input, where a tuner sits on a real board: it hears the
+				     guitar before anything colours it -->
+				<RigUnit
+					title="Tuner"
+					note={nam
+						? 'Mutes your headphones while it’s on'
+						: 'Tune on the clean channel: drive blurs the note'}
+				>
+					<div class="flex flex-wrap items-start gap-x-6 gap-y-4">
+						<TunerSwitch disabled={!rig.settings.deviceId} />
+						{#if rig.tunerOn}
+							<div class="max-w-md min-w-0 flex-1 basis-64">
+								<TunerReadout />
+							</div>
+						{:else}
+							<p class="max-w-prose self-center {hint}">
+								Mutes your headphones while you tune, as a tuner pedal does. T turns it on and off
+								on a practice screen, and so can a
+								<a href="/settings#footswitch" class={textLink}>footswitch</a>.
+							</p>
+						{/if}
 					</div>
 				</RigUnit>
 

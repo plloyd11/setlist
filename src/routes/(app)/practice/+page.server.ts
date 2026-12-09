@@ -1,20 +1,24 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import type { SessionItem } from '#lib/utils/sessionPlan.js';
-import { loggedSeconds } from '#lib/utils/practiceTime.js';
+import { TIME_ZONE_COOKIE, daysUntil, isTimeZone, todayInZone } from '#lib/utils/gigDate.js';
+import { daysSince, orderSongPool, rankGigSongs } from '#lib/utils/gigPrep.js';
+import { isLogged, loggedSeconds } from '#lib/utils/practiceTime.js';
 
 /** More than any session uses, so a long list doesn't load for nothing */
 const MAX_PER_POOL = 10;
 
-export const load: PageServerLoad = async ({ locals: { supabase, safeGetSession } }) => {
+export const load: PageServerLoad = async ({ cookies, locals: { supabase, safeGetSession } }) => {
 	const { session } = await safeGetSession();
 	if (!session) throw error(401, 'Not authenticated');
 
-	// Local date, matching how gig dates are entered. RLS returns the caller's own
-	// setlists plus their bands'.
+	// Gig dates mean the day where the musician is, not where this server runs (UTC, which
+	// is already tomorrow on a US evening). The page sends its zone if the cookie is missing.
+	// RLS returns the caller's own setlists plus their bands'.
 	const now = new Date();
-	const pad = (n: number) => String(n).padStart(2, '0');
-	const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+	const zoneCookie = cookies.get(TIME_ZONE_COOKIE);
+	const timeZone = isTimeZone(zoneCookie) ? zoneCookie : null;
+	const today = todayInZone(timeZone, now);
 
 	const [
 		{ data: gigs, error: gigError },
@@ -36,10 +40,10 @@ export const load: PageServerLoad = async ({ locals: { supabase, safeGetSession 
 			.not('routine_position', 'is', null)
 			.order('routine_position'),
 		supabase.from('skills').select('id, title').order('created_at', { ascending: true }),
+		// Solid ones too: a gig song you've marked solid stays out of the session
 		supabase
 			.from('song_practice')
 			.select('status, songs(id, title, duration_seconds, song_audio(count), song_files(count))')
-			.neq('status', 'solid')
 			.order('updated_at', { ascending: false }),
 		supabase
 			.from('practice_session_items')
@@ -74,31 +78,75 @@ export const load: PageServerLoad = async ({ locals: { supabase, safeGetSession 
 		song_files: { count: number }[];
 	};
 
-	// Songs you've flagged come first, then the next gig's set. A song appearing twice
-	// in a set only needs shedding once.
-	const flagged = (statuses ?? [])
-		.map((row) => ({ song: row.songs as unknown as SongRow | null, status: row.status as string }))
-		.filter((row): row is { song: SongRow; status: string } => !!row.song)
-		.sort((a, b) => (a.status === 'needs_work' ? 0 : 1) - (b.status === 'needs_work' ? 0 : 1));
-	const songs = new Map<string, { song: SongRow; status: string | null }>();
-	for (const row of flagged) songs.set(row.song.id, row);
-	const gigSongIds = new Set<string>();
+	// A song appearing twice in a set only needs shedding once
+	const gigSongs = new Map<string, SongRow>();
 	for (const row of gigRows ?? []) {
 		const song = row.songs as unknown as SongRow | null;
-		if (!song) continue;
-		gigSongIds.add(song.id);
-		if (!songs.has(song.id)) songs.set(song.id, { song, status: null });
+		if (song && !gigSongs.has(song.id)) gigSongs.set(song.id, song);
 	}
 
-	// The technique you've left longest. Never practiced counts as longest of all.
+	// When each gig song was last practiced, as a day where the musician is. Practice rows
+	// are only ever the caller's own (RLS), so this stays private even for band songs.
 	const lastPracticed = new Map<string, string>();
+	if (gigSongs.size > 0) {
+		const { data: songWork } = await supabase
+			.from('practice_session_items')
+			.select('song_id, created_at, practice_seconds, run_seconds')
+			.in('song_id', [...gigSongs.keys()])
+			.order('created_at', { ascending: false })
+			.limit(1000);
+		for (const item of songWork ?? []) {
+			if (!item.song_id || lastPracticed.has(item.song_id) || !isLogged(item)) continue;
+			lastPracticed.set(item.song_id, todayInZone(timeZone, new Date(item.created_at)));
+		}
+	}
+
+	const statusById = new Map<string, string>();
+	for (const row of statuses ?? []) {
+		const song = row.songs as unknown as SongRow | null;
+		if (song) statusById.set(song.id, row.status as string);
+	}
+
+	const rankedGig = rankGigSongs(
+		[...gigSongs.values()].map((song) => ({
+			song,
+			status: statusById.get(song.id) ?? null,
+			lastPracticed: lastPracticed.get(song.id) ?? null
+		})),
+		today
+	);
+	// Songs you've flagged that aren't on the gig, worst first
+	const flagged = (statuses ?? [])
+		.map((row) => ({ song: row.songs as unknown as SongRow | null, status: row.status as string }))
+		.filter(
+			(row): row is { song: SongRow; status: string } =>
+				!!row.song && row.status !== 'solid' && !gigSongs.has(row.song.id)
+		)
+		.sort((a, b) => (a.status === 'needs_work' ? 0 : 1) - (b.status === 'needs_work' ? 0 : 1))
+		.map((row) => ({ ...row, lastPracticed: null as string | null, forGig: false }));
+	type PoolSong = {
+		song: SongRow;
+		status: string | null;
+		lastPracticed: string | null;
+		forGig: boolean;
+	};
+	const songs = orderSongPool<PoolSong>(
+		flagged,
+		rankedGig.map((row) => ({ ...row, forGig: true })),
+		gig ? daysUntil(gig.gig_date as string, today) : Infinity
+	);
+
+	// The technique you've left longest. Never practiced counts as longest of all.
+	const skillLastPracticed = new Map<string, string>();
 	for (const item of recentSkillWork ?? []) {
-		if (item.skill_id && !lastPracticed.has(item.skill_id)) {
-			lastPracticed.set(item.skill_id, item.created_at);
+		if (item.skill_id && !skillLastPracticed.has(item.skill_id)) {
+			skillLastPracticed.set(item.skill_id, item.created_at);
 		}
 	}
 	const techniques = [...(skills ?? [])]
-		.sort((a, b) => (lastPracticed.get(a.id) ?? '').localeCompare(lastPracticed.get(b.id) ?? ''))
+		.sort((a, b) =>
+			(skillLastPracticed.get(a.id) ?? '').localeCompare(skillLastPracticed.get(b.id) ?? '')
+		)
 		.slice(0, MAX_PER_POOL);
 
 	const plain = { status: null, hasAudio: false, hasChart: false };
@@ -120,16 +168,20 @@ export const load: PageServerLoad = async ({ locals: { supabase, safeGetSession 
 				label: skill.title,
 				seconds: null
 			})),
-			songs: [...songs.values()].slice(0, MAX_PER_POOL).map(({ song, status }): SessionItem => ({
-				kind: 'song',
-				key: `song-${song.id}`,
-				href: `/songs/${song.id}/practice?from=/practice`,
-				label: song.title,
-				seconds: null,
-				status,
-				hasAudio: (song.song_audio[0]?.count ?? 0) > 0,
-				hasChart: (song.song_files[0]?.count ?? 0) > 0
-			}))
+			songs: songs
+				.slice(0, MAX_PER_POOL)
+				.map(({ song, status, lastPracticed: day, forGig }): SessionItem => ({
+					kind: 'song',
+					key: `song-${song.id}`,
+					href: `/songs/${song.id}/practice?from=/practice`,
+					label: song.title,
+					seconds: null,
+					status,
+					hasAudio: (song.song_audio[0]?.count ?? 0) > 0,
+					hasChart: (song.song_files[0]?.count ?? 0) > 0,
+					forGig,
+					lastPracticedDays: forGig ? (day ? daysSince(day, today) : null) : undefined
+				}))
 		},
 		week: (recentSessions ?? []).map((session) => ({
 			startedAt: session.started_at,
@@ -141,8 +193,12 @@ export const load: PageServerLoad = async ({ locals: { supabase, safeGetSession 
 					name: gig.name,
 					date: gig.gig_date as string,
 					venue: gig.venue as string | null,
-					bandName: (gig.bands as unknown as { name: string } | null)?.name ?? null
+					bandName: (gig.bands as unknown as { name: string } | null)?.name ?? null,
+					songCount: gigSongs.size,
+					solidCount: [...gigSongs.keys()].filter((id) => statusById.get(id) === 'solid').length
 				}
-			: null
+			: null,
+		today,
+		timeZone
 	};
 };

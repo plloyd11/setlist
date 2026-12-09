@@ -416,6 +416,15 @@
 		return currentTime;
 	}
 
+	/** The media's own position, fresh every frame: for a tab cursor following along */
+	export function getTime(): number {
+		return ws?.getCurrentTime() ?? currentTime;
+	}
+
+	export function isPlaying(): boolean {
+		return ws?.isPlaying() ?? false;
+	}
+
 	export function getDuration(): number {
 		return totalDuration;
 	}

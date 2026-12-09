@@ -33,6 +33,46 @@ test.describe('Rig', () => {
 	test.beforeEach(({ testUser }) => cleanupRigIrs(testUser.id));
 	test.afterEach(({ testUser }) => cleanupRigIrs(testUser.id));
 
+	test('a practice screen shows the rig slim: Monitor, Tuner and Level, the rest a tap away', async ({
+		page,
+		testUser
+	}) => {
+		const song = await createSong(page, testUser.id, { title: 'Slim Rig Song' });
+		try {
+			await page.goto(`/songs/${song.id}/practice`);
+			const panel = page.getByRole('region', { name: 'Rig', exact: true });
+
+			// With no input yet, it shows the input too: Monitor can't work without one
+			const input = panel.getByRole('combobox', { name: 'Input', exact: true });
+			const deviceId = await input.locator('option:not([disabled])').first().getAttribute('value');
+			expect(deviceId).toBeTruthy();
+			await input.selectOption(deviceId!);
+			await expect(input).toHaveCount(0);
+
+			await expect(panel.getByRole('button', { name: 'Monitor' })).toBeEnabled();
+			await expect(panel.getByRole('button', { name: 'Tuner' })).toBeVisible();
+			await expect(panel.getByRole('slider', { name: 'Level' })).toBeVisible();
+			await expect(panel.getByRole('button', { name: 'Real amp' })).toHaveCount(0);
+			await expect(panel.getByRole('combobox', { name: 'Cab IR', exact: true })).toHaveCount(0);
+
+			const all = panel.getByRole('button', { name: 'All controls' });
+			await expect(all).toHaveAttribute('aria-expanded', 'false');
+			await all.click();
+			await expect(all).toHaveAttribute('aria-expanded', 'true');
+			await expect(panel.getByRole('button', { name: 'Real amp' })).toBeVisible();
+			await expect(panel.getByRole('combobox', { name: 'Cab IR', exact: true })).toBeVisible();
+			await expect(panel.getByRole('slider', { name: 'Level' })).toHaveCount(1);
+
+			// Kept for next time, and folds away again
+			await page.reload();
+			await expect(panel.getByRole('button', { name: 'Real amp' })).toBeVisible();
+			await panel.getByRole('button', { name: 'All controls' }).click();
+			await expect(panel.getByRole('button', { name: 'Real amp' })).toHaveCount(0);
+		} finally {
+			await safeDelete('songs', song.id);
+		}
+	});
+
 	test('sets up an input and an IR, stays on between screens, and comes back set up but off', async ({
 		page,
 		testUser
@@ -41,6 +81,8 @@ test.describe('Rig', () => {
 		try {
 			await page.goto(`/songs/${song.id}/practice`);
 			const panel = page.getByRole('region', { name: 'Rig', exact: true });
+			// Setting up is under All controls; the slim panel is its own test
+			await panel.getByRole('button', { name: 'All controls' }).click();
 
 			// The fake UI flag counts as access already granted, so the inputs are named
 			// from the start (the "Choose an input" step only shows before a first grant)
@@ -116,6 +158,8 @@ test.describe('Rig', () => {
 		try {
 			await page.goto(`/songs/${song.id}/practice`);
 			const panel = page.getByRole('region', { name: 'Rig', exact: true });
+			// Setting up is under All controls; the slim panel is its own test
+			await panel.getByRole('button', { name: 'All controls' }).click();
 			const input = panel.getByRole('combobox', { name: 'Input', exact: true });
 			const deviceId = await input.locator('option:not([disabled])').first().getAttribute('value');
 			await input.selectOption(deviceId!);
@@ -191,6 +235,8 @@ test.describe('Rig', () => {
 		try {
 			await page.goto(`/songs/${song.id}/practice`);
 			const panel = page.getByRole('region', { name: 'Rig', exact: true });
+			// Setting up is under All controls; the slim panel is its own test
+			await panel.getByRole('button', { name: 'All controls' }).click();
 			const input = panel.getByRole('combobox', { name: 'Input', exact: true });
 			await expect(input).toBeVisible();
 			const browseIrs = panel.getByRole('button', { name: 'Browse TONE3000 for cab IRs' });

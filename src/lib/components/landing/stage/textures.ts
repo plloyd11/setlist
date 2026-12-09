@@ -1,4 +1,5 @@
 import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from 'three';
+import { ETLIST, PICK_S } from '#lib/components/ui/wordmark.js';
 
 /** Every surface on the stage is drawn here, so the page ships no image files. */
 
@@ -250,52 +251,43 @@ export function grille() {
 }
 
 /**
- * The front head of the kick drum, with the wordmark on it. Cartridge may still be
- * loading, so the head is drawn once now and again when the font arrives.
+ * The front head of the kick drum, with the wordmark on it: the pick in copper, the rest
+ * of the word in cream. The wordmark is outlines, so there's no font to wait for.
  */
-export function kickHead(onRedraw: () => void) {
+export function kickHead() {
 	const size = 512;
 	const { canvas, ctx } = surface(size, size);
-	const font = '900 86px Cartridge, sans-serif';
+	const c = size / 2;
+	ctx.fillStyle = '#0c0d10';
+	ctx.fillRect(0, 0, size, size);
+	const sheen = ctx.createRadialGradient(c - 60, c - 90, 20, c, c, c);
+	sheen.addColorStop(0, 'rgb(255 255 255 / 0.07)');
+	sheen.addColorStop(1, 'rgb(255 255 255 / 0)');
+	ctx.fillStyle = sheen;
+	ctx.fillRect(0, 0, size, size);
 
-	const draw = () => {
-		const c = size / 2;
-		ctx.fillStyle = '#0c0d10';
-		ctx.fillRect(0, 0, size, size);
-		const sheen = ctx.createRadialGradient(c - 60, c - 90, 20, c, c, c);
-		sheen.addColorStop(0, 'rgb(255 255 255 / 0.07)');
-		sheen.addColorStop(1, 'rgb(255 255 255 / 0)');
-		ctx.fillStyle = sheen;
-		ctx.fillRect(0, 0, size, size);
+	ctx.strokeStyle = '#d78951';
+	ctx.lineWidth = 5;
+	ctx.beginPath();
+	ctx.arc(c, c, c * 0.84, 0, Math.PI * 2);
+	ctx.stroke();
+	ctx.lineWidth = 1.5;
+	ctx.beginPath();
+	ctx.arc(c, c, c * 0.79, 0, Math.PI * 2);
+	ctx.stroke();
 
-		ctx.strokeStyle = '#d78951';
-		ctx.lineWidth = 5;
-		ctx.beginPath();
-		ctx.arc(c, c, c * 0.84, 0, Math.PI * 2);
-		ctx.stroke();
-		ctx.lineWidth = 1.5;
-		ctx.beginPath();
-		ctx.arc(c, c, c * 0.79, 0, Math.PI * 2);
-		ctx.stroke();
+	// The wordmark's own units run 3 to 285.2 across and 7.3 to 90.1 down (see WORDMARK_VIEWBOX)
+	const scale = (size * 0.66) / 282.2;
+	ctx.save();
+	ctx.translate(c - (3 + 282.2 / 2) * scale, c + 4 - (7.3 + 82.8 / 2) * scale);
+	ctx.scale(scale, scale);
+	ctx.fillStyle = '#d78951';
+	ctx.fill(new Path2D(PICK_S), 'evenodd');
+	ctx.fillStyle = '#e9dfcb';
+	ctx.fill(new Path2D(ETLIST));
+	ctx.restore();
 
-		ctx.fillStyle = '#e9dfcb';
-		ctx.font = font;
-		ctx.textAlign = 'center';
-		ctx.textBaseline = 'middle';
-		ctx.fillText('SETLIST', c, c + 4, size * 0.68);
-	};
-
-	draw();
-	const texture = toTexture(canvas);
-	document.fonts
-		?.load(font)
-		.then(() => {
-			draw();
-			texture.needsUpdate = true;
-			onRedraw();
-		})
-		.catch(() => {});
-	return texture;
+	return toTexture(canvas);
 }
 
 /** The set, taped to the deck by the centre mic. */

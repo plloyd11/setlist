@@ -2,6 +2,7 @@
 	import ShedScreen from '#lib/components/practice/ShedScreen.svelte';
 	import SongStatus from '#lib/components/practice/SongStatus.svelte';
 	import RunTimer from '#lib/components/practice/RunTimer.svelte';
+	import type { TabSyncMap, TabSyncPoint } from '#lib/types/database.js';
 
 	let { data } = $props();
 
@@ -11,6 +12,51 @@
 	let lengthSeconds = $derived(
 		applied && applied.songId === data.song.id ? applied.seconds : data.song.duration_seconds
 	);
+
+	// Maps saved here, laid over what the page loaded, so a tab opened again (after a PDF,
+	// say) starts from the latest map and not the one from when the page came in. Belongs
+	// to one song, like `applied`.
+	let savedMaps = $state<{ songId: string; maps: TabSyncMap[] } | null>(null);
+	let tabSyncMaps = $derived(
+		savedMaps && savedMaps.songId === data.song.id ? savedMaps.maps : data.tabSyncMaps
+	);
+
+	/** Lining a tab up with a mix is saved for everyone who can see the song */
+	async function saveTabSync(fileId: string, audioId: string, points: TabSyncPoint[]) {
+		const songId = data.song.id;
+		const body = new FormData();
+		body.set('song_file_id', fileId);
+		body.set('song_audio_id', audioId);
+		body.set('points', JSON.stringify(points));
+		try {
+			const response = await fetch('?/saveTabSync', { method: 'POST', body });
+			if (!response.ok) return false;
+		} catch {
+			return false;
+		}
+		if (songId !== data.song.id) return true;
+		const others = tabSyncMaps.filter(
+			(map) => !(map.song_file_id === fileId && map.song_audio_id === audioId)
+		);
+		savedMaps = {
+			songId,
+			maps:
+				points.length > 0
+					? [
+							...others,
+							{
+								song_file_id: fileId,
+								song_audio_id: audioId,
+								song_id: songId,
+								points,
+								updated_by: data.user?.id ?? null,
+								updated_at: new Date().toISOString()
+							}
+						]
+					: others
+		};
+		return true;
+	}
 </script>
 
 <svelte:head>
@@ -42,6 +88,7 @@
 		backHref={data.backHref}
 		emptyAudio={noAudio}
 		sideLabel="Progress"
+		tabSync={{ maps: tabSyncMaps, save: saveTabSync }}
 	>
 		{#snippet side(tracker)}
 			<div class="flex flex-col gap-4">

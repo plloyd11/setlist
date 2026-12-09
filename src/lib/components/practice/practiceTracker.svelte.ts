@@ -142,6 +142,8 @@ export class PracticeTracker {
 		window.addEventListener('pagehide', this.#handleLeave);
 		window.addEventListener('pointerdown', this.#handleActivity, { passive: true });
 		window.addEventListener('keydown', this.#handleActivity, { passive: true });
+		// A MIDI pedal is neither a key nor a pointer, but it's someone playing all the same
+		window.addEventListener('footswitch', this.#handleActivity);
 	}
 
 	stop() {
@@ -152,6 +154,7 @@ export class PracticeTracker {
 		window.removeEventListener('pagehide', this.#handleLeave);
 		window.removeEventListener('pointerdown', this.#handleActivity);
 		window.removeEventListener('keydown', this.#handleActivity);
+		window.removeEventListener('footswitch', this.#handleActivity);
 		if (!this.paused) leftRunningAt = Date.now();
 		this.#write();
 		void this.#flush(true);

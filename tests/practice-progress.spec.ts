@@ -308,12 +308,12 @@ test.describe('Timing a run', () => {
 		try {
 			await page.clock.install();
 			await page.goto(`/songs/${song.id}/practice`);
-			const panel = page.getByRole('region', { name: 'Time a run' });
+			const panel = page.getByRole('region', { name: 'Song length' });
 
-			await panel.getByRole('button', { name: 'Start timing' }).click();
+			await panel.getByRole('button', { name: 'Time a run' }).click();
 			await page.clock.runFor(200_000);
 			await panel.getByRole('button', { name: 'Stop timing' }).click();
-			await expect(panel.getByText('Listed as 3:00')).toBeVisible();
+			await expect(panel).toContainText('Ran 3:20 · listed 3:00');
 
 			await panel.getByRole('button', { name: 'Use 3:20' }).click();
 			await expect
@@ -327,6 +327,7 @@ test.describe('Timing a run', () => {
 				})
 				.toBe(200);
 			await expect(panel.getByRole('button', { name: /^Use / })).toBeHidden();
+			await expect(panel).toContainText('Length 3:20');
 		} finally {
 			await safeDelete('songs', song.id);
 		}
@@ -362,8 +363,8 @@ test.describe('Timing a run', () => {
 
 			await member.page.clock.install();
 			await member.page.goto(`/songs/${song.id}/practice`);
-			const panel = member.page.getByRole('region', { name: 'Time a run' });
-			await panel.getByRole('button', { name: 'Start timing' }).click();
+			const panel = member.page.getByRole('region', { name: 'Song length' });
+			await panel.getByRole('button', { name: 'Time a run' }).click();
 			await member.page.clock.runFor(200_000);
 			await panel.getByRole('button', { name: 'Stop timing' }).click();
 

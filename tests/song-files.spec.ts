@@ -88,7 +88,8 @@ test.describe('Song charts in a band (FILE-02)', () => {
 			await expect(panel.getByText('Lead sheet')).toBeVisible();
 			await expect(panel.getByLabel('Rename Lead sheet')).not.toBeVisible();
 			await expect(panel.getByLabel('Delete Lead sheet')).not.toBeVisible();
-			await expect(panel.getByText("Only the song's owner")).not.toBeVisible();
+			// Charts are the band's now. (Rehearsal audio is still the owner's, and says so.)
+			await expect(panel.getByText("Only the song's owner can upload charts")).toHaveCount(0);
 
 			// Open mints a signed URL through the member's RLS-scoped client.
 			// Headless Chromium has no PDF viewer, so the popup's navigation turns

@@ -10,9 +10,11 @@
 	import RigPanel from '#lib/components/practice/RigPanel.svelte';
 	import { PracticeTracker, type PracticeItemRef } from './practiceTracker.svelte.js';
 	import { rig } from '#lib/utils/rig.svelte.js';
+	import { footswitch } from '#lib/stores/footswitch.svelte.js';
 	import { formatPracticeTime } from '#lib/utils/practiceTime.js';
 	import { practiceShortcut } from '#lib/utils/practiceKeys.js';
 	import { createWakeLock } from '#lib/utils/wakeLock.js';
+	import type { TabSyncMap, TabSyncPoint } from '#lib/types/database.js';
 
 	type Pane = 'chart' | 'controls' | 'metronome' | 'rig' | 'notes' | 'more';
 
@@ -29,6 +31,7 @@
 		sideLabel = 'More',
 		prefsKey,
 		versioned = false,
+		tabSync = null,
 		onready
 	}: {
 		/** What this screen's practice time counts toward */
@@ -47,6 +50,11 @@
 		prefsKey?: string;
 		/** See SongPracticePanel */
 		versioned?: boolean;
+		/** Song charts lined up with its mixes, so a tab can follow the recording */
+		tabSync?: {
+			maps: TabSyncMap[];
+			save: (fileId: string, audioId: string, points: TabSyncPoint[]) => Promise<boolean>;
+		} | null;
 		onready?: () => void;
 	} = $props();
 
@@ -90,16 +98,38 @@
 			);
 			tracker.start();
 		}
+		// What a footswitch does here. With no audio there's nothing to start or loop
+		// (a tab player keeps its own keys), so those presses are left alone.
+		const withAudio = (run: () => void) => () => {
+			if (!hasAudio || !panel) return false;
+			run();
+		};
+		const releaseFootswitch = footswitch.handle({
+			playPause: withAudio(() => panel?.perform('playPause')),
+			rewind: withAudio(() => panel?.rewind()),
+			toggleLoop: withAudio(() => panel?.perform('toggleLoop')),
+			back: withAudio(() => panel?.perform('back')),
+			previousSection: withAudio(() => panel?.perform('previousSection')),
+			nextSection: withAudio(() => panel?.perform('nextSection')),
+			toggleMetronome: () => metronome?.toggle()
+		});
 		onready?.();
 		return () => {
 			wakeLock.stop();
 			tracker?.stop();
+			releaseFootswitch();
 		};
 	});
 
 	function handlePageKeydown(e: KeyboardEvent) {
 		const action = practiceShortcut(e);
 		if (!action || action === 'nextSong' || action === 'previousSong') return;
+		// The rig's tuner works on any shed screen: it's a pedal, not part of the track
+		if (action === 'toggleTuner') {
+			e.preventDefault();
+			void rig.setTuner(!rig.tunerOn);
+			return;
+		}
 		// With no audio, Space and L belong to the tab player, if there is one
 		if (!hasAudio && action !== 'toggleMetronome') return;
 		e.preventDefault();
@@ -189,13 +219,21 @@
 						? 'md:hidden'
 						: 'md:block'}"
 				>
-					<ChartList {charts} autoOpen compact tabKeyboard={!hasAudio} />
+					<ChartList
+						{charts}
+						autoOpen
+						compact
+						tabKeyboard={!hasAudio}
+						follow={hasAudio && tabSync
+							? { clock: () => panel?.clock() ?? null, maps: tabSync.maps, save: tabSync.save }
+							: null}
+					/>
 				</div>
 			{/if}
 		</div>
 
 		<!-- Right: how you're practicing it -->
-		<div class="stage-column">
+		<div class="stage-column stage-rail">
 			{#if hasAudio}
 				<div class="stage-pane {pane === 'controls' ? '' : 'hidden md:block'}">
 					{@render controls()}
@@ -339,6 +377,11 @@
 			position: sticky;
 			top: 0;
 			z-index: 10;
+		}
+		/* Room for the scrollbar whether it's showing or not, so the controls stay one
+		   width when the rig panel opens past the bottom of the window */
+		.stage-rail {
+			scrollbar-gutter: stable;
 		}
 	}
 </style>

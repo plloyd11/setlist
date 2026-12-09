@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { slide } from 'svelte/transition';
-	import type { SongFile } from '#lib/types/database.js';
+	import type { SongFile, TabSyncMap, TabSyncPoint } from '#lib/types/database.js';
 	import TabPlayer from '#lib/components/practice/TabPlayer.svelte';
+	import type { RecordingClock, TabFollowSource } from '#lib/utils/tabFollow.js';
 
 	type Chart = Omit<SongFile, 'song_id' | 'uploaded_by'> & { signedUrl: string | null };
 
@@ -9,7 +10,8 @@
 		charts,
 		autoOpen = false,
 		compact = false,
-		tabKeyboard = false
+		tabKeyboard = false,
+		follow = null
 	}: {
 		charts: Chart[];
 		/** Open the first PDF straight away, for when reading it is the point */
@@ -18,7 +20,25 @@
 		compact?: boolean;
 		/** Let the tab player answer to Space and L: nothing else on the page is using them */
 		tabKeyboard?: boolean;
+		/** The recording a tab can follow, and the maps lining charts up with its mixes */
+		follow?: {
+			clock: () => RecordingClock | null;
+			maps: TabSyncMap[];
+			save: (fileId: string, audioId: string, points: TabSyncPoint[]) => Promise<boolean>;
+		} | null;
 	} = $props();
+
+	function followFor(chart: Chart): TabFollowSource | null {
+		if (!follow) return null;
+		const { clock, maps, save } = follow;
+		return {
+			clock,
+			mapFor: (audioId) =>
+				maps.find((m) => m.song_file_id === chart.id && m.song_audio_id === audioId)?.points ??
+				null,
+			save: (audioId, points) => save(chart.id, audioId, points)
+		};
+	}
 
 	const isPdf = (c: Chart) => c.mime_type === 'application/pdf';
 	const isTuxGuitar = (c: Chart) => /\.tg$/i.test(c.file_name);
@@ -99,6 +119,7 @@
 						tuxGuitar={isTuxGuitar(viewingChart)}
 						downloadHref={downloadHref(viewingChart)}
 						keyboard={tabKeyboard}
+						follow={followFor(viewingChart)}
 					/>
 				{/key}
 			</div>

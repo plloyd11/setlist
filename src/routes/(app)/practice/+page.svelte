@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Digits from '#lib/components/ui/Digits.svelte';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import FreePlay from '#lib/components/practice/FreePlay.svelte';
 	import MediaIcons from '#lib/components/practice/MediaIcons.svelte';
 	import Metronome from '#lib/components/practice/Metronome.svelte';
@@ -19,7 +19,8 @@
 		reading,
 		secondaryButton
 	} from '#lib/components/practice/practiceStyles.js';
-	import { daysUntil, formatGigDate } from '#lib/utils/gigDate.js';
+	import { formatGigDate, gigCountdown, rememberTimeZone } from '#lib/utils/gigDate.js';
+	import { lastPracticedText } from '#lib/utils/gigPrep.js';
 	import {
 		fromSuggestion,
 		loadCatalog,
@@ -54,6 +55,8 @@
 
 	// Both choices live in this browser, so they can only be applied after hydration
 	onMount(() => {
+		// Tell the server which day it is here, or tonight's gig drops off on a US evening
+		if (rememberTimeZone(data.timeZone)) invalidateAll();
 		minutes = loadSessionMinutes();
 		if (!userId) return;
 		const saved = loadOwnSession(userId);
@@ -106,12 +109,6 @@
 		saveSessionMinutes(value);
 	}
 
-	function countdown(date: string): string {
-		const days = daysUntil(date);
-		if (days <= 0) return 'Today';
-		return days === 1 ? 'Tomorrow' : `In ${days} days`;
-	}
-
 	function start() {
 		startPlan(steps.map((step) => ({ href: step.href, label: step.label })));
 		goto(steps[0].href);
@@ -134,12 +131,18 @@
 				</h2>
 				<p class="mt-1 text-sm text-surface-500 dark:text-surface-300">
 					<span class="font-medium text-accent-600 dark:text-accent-hot">
-						{countdown(data.gig.date)}
+						{gigCountdown(data.gig.date, data.today)}
 					</span>
 					· {[formatGigDate(data.gig.date), data.gig.venue, data.gig.bandName]
 						.filter(Boolean)
 						.join(' · ')}
 				</p>
+				{#if data.gig.songCount > 0}
+					<p class="mt-0.5 text-sm text-surface-500 dark:text-surface-300">
+						{data.gig.solidCount} of {data.gig.songCount}
+						{data.gig.songCount === 1 ? 'song' : 'songs'} solid
+					</p>
+				{/if}
 			</div>
 		{/if}
 
@@ -318,13 +321,20 @@
 						{i + 1}
 					</span>
 					<span class="min-w-0 flex-1">
-						{#if startsKind || step.status}
+						{#if startsKind || step.status || step.forGig}
 							<span class="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
 								<span class={startsKind ? microLabel : 'sr-only'}>
 									{KIND_LABELS[step.kind]}
 								</span>
 								{#if step.status}
 									<StatusChip status={step.status} />
+								{/if}
+								{#if step.forGig}
+									<span
+										class="inline-flex shrink-0 items-center rounded-full border border-accent-500/40 px-2 py-0.5 text-xs font-medium text-accent-700 dark:border-accent-400/40 dark:text-accent-300"
+									>
+										For the gig
+									</span>
 								{/if}
 							</span>
 						{:else}
@@ -333,6 +343,11 @@
 						<span class="block truncate text-sm font-medium text-surface-900 dark:text-surface-100">
 							{step.label}
 						</span>
+						{#if step.forGig && step.lastPracticedDays !== undefined}
+							<span class="block text-xs text-surface-500 dark:text-surface-300">
+								{lastPracticedText(step.lastPracticedDays)}
+							</span>
+						{/if}
 					</span>
 					<MediaIcons hasChart={step.hasChart} hasAudio={step.hasAudio} />
 					<span

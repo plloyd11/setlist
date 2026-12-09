@@ -191,3 +191,78 @@ test.describe('Band member rehearse (REHEARSE-04)', () => {
 		}
 	});
 });
+
+test.describe('Rehearse as practice', () => {
+	test('starting the set starts the practice clock, and finishing pauses it', async ({
+		page,
+		testUser
+	}) => {
+		const song = await createSong(page, testUser.id, { title: 'Clock Song' });
+		const setlist = await createSetlist(page, testUser.id, { transition_seconds: 0 });
+
+		try {
+			// No audio, so the set waits on this one until it's played live
+			const { error } = await adminClient
+				.from('setlist_songs')
+				.insert({ setlist_id: setlist.id, song_id: song.id, position: 0 });
+			if (error) throw new Error(`Setup setlist_songs failed: ${error.message}`);
+
+			await page.goto(`/setlists/${setlist.id}/rehearse`);
+			await expect(page.getByTestId('practice-clock')).toBeVisible();
+			await expect(page.getByTestId('practice-today')).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Start clock' })).toBeVisible();
+
+			await page.getByRole('button', { name: 'Start rehearsal' }).click();
+			await expect(page.getByRole('button', { name: 'Pause clock' })).toBeVisible();
+
+			await page.getByRole('button', { name: 'Done, next song' }).click();
+			await expect(page.getByText('Set complete')).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Pause clock' })).toHaveCount(0);
+
+			// Only the finish pauses it: started again by hand, it keeps running
+			await page.locator('[data-practice-clock-button]').click();
+			await expect(page.getByRole('button', { name: 'Pause clock' })).toBeVisible();
+			await page.waitForTimeout(1500);
+			await expect(page.getByRole('button', { name: 'Pause clock' })).toBeVisible();
+		} finally {
+			await safeDelete('setlists', setlist.id);
+			await safeDelete('songs', song.id);
+		}
+	});
+
+	test('the track level in the mix is kept for next time', async ({ page, testUser }) => {
+		const song = await createSong(page, testUser.id, { title: 'Mix Song' });
+		const setlist = await createSetlist(page, testUser.id, { transition_seconds: 0 });
+
+		try {
+			const { error } = await adminClient
+				.from('setlist_songs')
+				.insert({ setlist_id: setlist.id, song_id: song.id, position: 0 });
+			if (error) throw new Error(`Setup setlist_songs failed: ${error.message}`);
+
+			await page.goto(`/setlists/${setlist.id}/rehearse`);
+			const mix = page.getByRole('region', { name: 'Mix' });
+			const track = mix.getByRole('slider', { name: 'Track' });
+			await expect(track).toHaveAttribute('aria-valuetext', '100%');
+			await expect(mix.getByRole('slider', { name: 'Rig' })).toBeVisible();
+
+			await track.focus();
+			await page.keyboard.press('PageDown');
+			await expect(track).toHaveAttribute('aria-valuetext', '95%');
+
+			// The mix stays through the run, and the level holds across a reload
+			await page.getByRole('button', { name: 'Start rehearsal' }).click();
+			await expect(mix.getByRole('slider', { name: 'Track' })).toHaveAttribute(
+				'aria-valuetext',
+				'95%'
+			);
+			await page.reload();
+			await expect(
+				page.getByRole('region', { name: 'Mix' }).getByRole('slider', { name: 'Track' })
+			).toHaveAttribute('aria-valuetext', '95%');
+		} finally {
+			await safeDelete('setlists', setlist.id);
+			await safeDelete('songs', song.id);
+		}
+	});
+});

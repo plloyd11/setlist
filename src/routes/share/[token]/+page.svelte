@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PrintableSheet from '#lib/components/setlists/PrintableSheet.svelte';
+	import Wordmark from '#lib/components/ui/Wordmark.svelte';
 	import { normalizePrintSettings } from '#lib/utils/printSettings.js';
 
 	let { data } = $props();
@@ -24,7 +25,11 @@
 	/>
 
 	<!-- Footer -->
-	<p class="mt-12 text-center text-xs text-gray-500 print:hidden">Powered by Setlist</p>
+	<p class="mt-12 text-center text-xs text-gray-500 print:hidden">
+		Powered by
+		<!-- -2px: sets the letters on the text's baseline, with the pick's tip hanging below -->
+		<Wordmark class="ml-0.5 inline h-3.5 w-auto align-[-2px] text-accent-500" />
+	</p>
 </div>
 
 <style>

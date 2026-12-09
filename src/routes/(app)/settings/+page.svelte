@@ -2,6 +2,7 @@
 	import { invalidate, goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import ThemeToggle from '#lib/components/layout/ThemeToggle.svelte';
+	import FootswitchSettings from '#lib/components/settings/FootswitchSettings.svelte';
 	import LogoUpload from '#lib/components/ui/LogoUpload.svelte';
 	import { secondaryButton } from '#lib/components/practice/practiceStyles.js';
 	import { startTour } from '#lib/stores/tour.svelte.js';
@@ -105,6 +106,8 @@
 					<ThemeToggle variant="switch" />
 				</div>
 			</section>
+
+			<FootswitchSettings />
 
 			<!-- Account section -->
 			<section>

@@ -1,6 +1,11 @@
 <script lang="ts">
 	import Digits from '#lib/components/ui/Digits.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { page } from '$app/state';
+	import PracticeClock from '#lib/components/practice/PracticeClock.svelte';
+	import { PracticeTracker } from '#lib/components/practice/practiceTracker.svelte.js';
+	import RehearseMix from '#lib/components/rehearse/RehearseMix.svelte';
+	import { rig } from '#lib/utils/rig.svelte.js';
 	import WaveformPlayer from '#lib/components/tracks/WaveformPlayer.svelte';
 	import {
 		buildRehearseItems,
@@ -39,11 +44,67 @@
 	let currentPeaks = $state<number[] | null>(null);
 	let peaksReady = $state(false);
 
+	/** How loud the songs play against the rig: one setting for every set, kept in this browser */
+	const TRACK_VOLUME_KEY = 'rehearse:track-volume:v1';
+	let trackVolume = $state(1);
+
+	// Running the set is practice: it logs as one item under the set's name, as a demo or
+	// unlinked free play does, with the day's total beside the clock
+	let tracker = $state<PracticeTracker | null>(null);
+
 	// Drives gap/transition countdowns; wall-clock deltas inside tick() mean a
 	// throttled background tab self-corrects on wake
 	onMount(() => {
 		const interval = setInterval(() => rehearse.tick(Date.now()), 250);
-		return () => clearInterval(interval);
+
+		try {
+			const stored = Number(localStorage.getItem(TRACK_VOLUME_KEY));
+			if (localStorage.getItem(TRACK_VOLUME_KEY) !== null && Number.isFinite(stored)) {
+				trackVolume = Math.min(1, Math.max(0, stored));
+			}
+		} catch {
+			// Blocked storage: full volume
+		}
+
+		const userId = page.data.user?.id;
+		if (userId) {
+			tracker = new PracticeTracker(
+				userId,
+				{ kind: 'song', refId: null, label: `${data.setlist.name} (rehearsal)` },
+				// A long song plays hands-off: that's still practice, not a forgotten clock
+				() => rehearse.status === 'running' || rig.isPlaying()
+			);
+			tracker.start();
+		}
+		return () => {
+			clearInterval(interval);
+			tracker?.stop();
+		};
+	});
+
+	function setTrackVolume(volume: number) {
+		trackVolume = volume;
+		player?.setVolume(volume);
+		try {
+			localStorage.setItem(TRACK_VOLUME_KEY, String(volume));
+		} catch {
+			// Blocked storage: it still holds for this visit
+		}
+	}
+
+	/** Starting the set is a decision to practice, so it starts the clock too */
+	function startRun() {
+		rehearse.start();
+		if (tracker?.paused) tracker.togglePause();
+	}
+
+	// The set's done: so is the run. Only the finish pauses it, so the clock can still be
+	// started again by hand afterwards.
+	$effect(() => {
+		if (rehearse.status !== 'finished') return;
+		untrack(() => {
+			if (tracker && !tracker.paused) tracker.togglePause();
+		});
 	});
 
 	// New audio source (item advance or variant switch) -> reset player state
@@ -92,6 +153,7 @@
 
 	async function handlePlayerReady() {
 		playerReady = true;
+		player?.setVolume(trackVolume);
 		if (rehearse.current?.kind === 'song' && rehearse.status === 'running') {
 			const ok = await player?.play();
 			// Browser autoplay policy can break the auto-advance chain — degrade
@@ -178,6 +240,11 @@
 		<h1 class="min-w-0 truncate font-display text-xl text-surface-900 dark:text-surface-100">
 			{data.setlist.name}
 		</h1>
+		{#if tracker}
+			<div class="ml-auto">
+				<PracticeClock {tracker} />
+			</div>
+		{/if}
 	</div>
 
 	<!-- Instrument-panel readout strip — items-start keeps the micro-labels on
@@ -248,11 +315,14 @@
 			<!-- The hero CTA: the one always-energized button on this screen -->
 			<button
 				type="button"
-				onclick={() => rehearse.start()}
+				onclick={startRun}
 				class="focus-live mt-6 rounded-lg bg-accent-hot px-8 py-4 font-display text-lg font-bold text-surface-950 shadow-glow-accent hover:brightness-105"
 			>
 				Start rehearsal
 			</button>
+		</div>
+		<div class="mt-4">
+			<RehearseMix volume={trackVolume} onvolume={setTrackVolume} />
 		</div>
 	{:else if rehearse.status === 'finished'}
 		<!-- Finished -->
@@ -268,7 +338,7 @@
 			<div class="mt-6 flex items-center gap-3">
 				<button
 					type="button"
-					onclick={() => rehearse.start()}
+					onclick={startRun}
 					class="focus-live rounded-lg bg-accent-500 px-4 py-2 font-semibold text-white shadow-sm hover:bg-accent-600"
 				>
 					Restart
@@ -386,6 +456,10 @@
 					{/if}
 				</div>
 			{/if}
+		</div>
+
+		<div class="mt-6">
+			<RehearseMix volume={trackVolume} onvolume={setTrackVolume} />
 		</div>
 
 		<!-- Set order -->

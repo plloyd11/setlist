@@ -392,6 +392,18 @@
 							>0</kbd
 						> zoom
 					</span>
+					<span class="flex items-center gap-1">
+						<kbd
+							class="rounded border border-surface-300 bg-surface-100 px-1 py-px text-label font-medium text-surface-600 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-300"
+							>M</kbd
+						> metronome
+					</span>
+					<span class="flex items-center gap-1">
+						<kbd
+							class="rounded border border-surface-300 bg-surface-100 px-1 py-px text-label font-medium text-surface-600 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-300"
+							>T</kbd
+						> tuner
+					</span>
 				</p>
 			</div>
 		</section>
@@ -741,6 +753,13 @@
 						class="focus-live rounded font-medium text-accent-600 hover:underline dark:text-accent-300"
 						>Settings</a
 					>.
+				</p>
+				<p>
+					A Bluetooth page turner or a MIDI pedal can run a practice screen, so your hands stay on
+					the guitar. Out of the box, Page Down starts and stops the track and Page Up goes back to
+					the top of the loop. Under Footswitch in Settings, press Learn and then the pedal to bind
+					anything else: sections, the metronome, or the rig's tuner and NAM pedal, which answer on
+					any page.
 				</p>
 			</div>
 		</section>

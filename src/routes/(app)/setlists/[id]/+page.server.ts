@@ -1,4 +1,5 @@
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PageServerLoad, Actions } from './$types';
 import { keepGigFields, setlistGig } from '#lib/server/calendar.js';
 
@@ -43,11 +44,107 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 		songs: songs ?? [],
 		profile,
 		// A band set its creator opens here is still the calendar's to date
-		gig: setlist.band_id ? await setlistGig(supabase, params.id) : null
+		gig: setlist.band_id ? await setlistGig(supabase, params.id) : null,
+		// Where a personal set can be moved to
+		bands: setlist.band_id ? [] : await memberBands(supabase, session.user.id)
 	};
 };
 
+async function memberBands(supabase: SupabaseClient, userId: string) {
+	const { data } = await supabase
+		.from('band_members')
+		.select('bands(id, name)')
+		.eq('user_id', userId);
+	return (data ?? [])
+		.map((row) => row.bands as unknown as { id: string; name: string } | null)
+		.filter((band): band is { id: string; name: string } => !!band)
+		.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export const actions: Actions = {
+	/**
+	 * Hands a personal set to one of your bands. The band has to be able to see every song
+	 * in it, so your songs it doesn't have yet are shared with it first (the same link as
+	 * sharing them by hand: edits still sync, and they stay yours). A song you can see but
+	 * don't own can't be shared by you, so a set with one of those stays put.
+	 */
+	moveToBand: async ({ params, request, locals: { supabase, safeGetSession } }) => {
+		const { session } = await safeGetSession();
+		if (!session) return fail(401, { error: 'Not authenticated' });
+		const userId = session.user.id;
+
+		const bandId = String((await request.formData()).get('band_id') ?? '');
+		if (!bandId) return fail(400, { error: 'Choose a band.' });
+
+		const { data: setlist } = await supabase
+			.from('setlists')
+			.select('id, band_id')
+			.eq('id', params.id)
+			.eq('user_id', userId)
+			.maybeSingle();
+		if (!setlist) return fail(404, { error: 'Setlist not found.' });
+		if (setlist.band_id) return fail(400, { error: 'This set already belongs to a band.' });
+
+		const { data: member } = await supabase
+			.from('band_members')
+			.select('band_id')
+			.eq('band_id', bandId)
+			.eq('user_id', userId)
+			.maybeSingle();
+		if (!member) return fail(403, { error: "You're not in that band." });
+
+		const { data: rows, error: rowsError } = await supabase
+			.from('setlist_songs')
+			.select('song_id, songs(user_id, title)')
+			.eq('setlist_id', params.id)
+			.not('song_id', 'is', null);
+		if (rowsError) return fail(500, { error: 'Could not read the set. Try again.' });
+
+		const songs = new Map<string, { user_id: string; title: string }>();
+		for (const row of rows ?? []) {
+			const song = row.songs as unknown as { user_id: string; title: string } | null;
+			if (row.song_id && song) songs.set(row.song_id, song);
+		}
+
+		let missing: string[] = [];
+		if (songs.size > 0) {
+			const { data: shared, error: sharedError } = await supabase
+				.from('band_songs')
+				.select('song_id')
+				.eq('band_id', bandId)
+				.in('song_id', [...songs.keys()]);
+			if (sharedError) return fail(500, { error: "Could not check the band's songs. Try again." });
+			const have = new Set((shared ?? []).map((row) => row.song_id));
+			missing = [...songs.keys()].filter((id) => !have.has(id));
+		}
+
+		const notYours = missing.filter((id) => songs.get(id)!.user_id !== userId);
+		if (notYours.length > 0) {
+			const titles = notYours.map((id) => songs.get(id)!.title).join(', ');
+			return fail(400, {
+				error: `Only a song's owner can share it with a band, and ${notYours.length === 1 ? "this one isn't" : "these aren't"} yours: ${titles}. Take ${notYours.length === 1 ? 'it' : 'them'} out of the set first, or ask the owner to share ${notYours.length === 1 ? 'it' : 'them'} with the band.`
+			});
+		}
+
+		if (missing.length > 0) {
+			const { error: shareError } = await supabase.from('band_songs').upsert(
+				missing.map((song_id) => ({ band_id: bandId, song_id, added_by: userId })),
+				{ onConflict: 'band_id,song_id', ignoreDuplicates: true }
+			);
+			if (shareError)
+				return fail(500, { error: 'Could not share the songs with the band. Try again.' });
+		}
+
+		const { error: moveError } = await supabase
+			.from('setlists')
+			.update({ band_id: bandId })
+			.eq('id', params.id)
+			.eq('user_id', userId);
+		if (moveError) return fail(500, { error: 'Could not move the set. Try again.' });
+
+		redirect(303, `/bands/${bandId}/setlists/${params.id}`);
+	},
+
 	updateSetlist: async ({ params, request, locals: { supabase, safeGetSession } }) => {
 		const { session } = await safeGetSession();
 		if (!session) return fail(401, { error: 'Not authenticated' });

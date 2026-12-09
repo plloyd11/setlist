@@ -141,7 +141,7 @@ A dark venue lit by two lamps: one neon-chartreuse, one warm copper, over a deep
 
 ### Hierarchy
 
-- **Display** (Cartridge 700, clamp(1.5rem, 4vw, 3rem), 1.1): Page titles, landing hero, the brand wordmark. All h1–h6 default to Cartridge via global rule.
+- **Display** (Cartridge 700, clamp(1.5rem, 4vw, 3rem), 1.1): Page titles, landing hero. All h1–h6 default to Cartridge via global rule. The brand wordmark is Cartridge Black too, but outlined, with a guitar pick for the S (see the sidebar below).
 - **Title** (Cartridge 600, 1.125rem, 1.3): Card titles, dialog headings, section heads.
 - **Big Numbers** (Cartridge 700, 1.25–1.5rem): Set totals and timing readouts — display type because they're the headline of the screen.
 - **Body** (Klima 400, 0.875rem, 1.5): Default UI text. Cap prose at 65–75ch.
@@ -203,7 +203,7 @@ Controls are tactile and roadworthy: they should feel like hardware on a flight 
 
 ### Navigation
 
-- **Desktop:** 14rem sidebar on Day Haze / Night Stage, Cartridge wordmark in Tube Glow, Klima medium nav items (0.5rem radius rows) that gain tonal background when active.
+- **Desktop:** 14rem sidebar on Day Haze / Night Stage, the wordmark in Tube Glow Action (Tube Hot in dark), Klima medium nav items (0.5rem radius rows) that gain tonal background when active. The wordmark's S is a guitar pick with the S cut out of it (`src/lib/components/layout/wordmark.ts`): the collapsed rail shows the pick alone, the expanded rail adds "etlist" beside it, and the same pick is the favicon. It's a temp mark, drawn in Figma (Branding file, page "Setlist · Temp logo").
 - **Mobile:** Bottom nav bar; targets ≥44px. Active item is indicated by tone and weight, not by Limelight (navigation is not a live signal).
 
 ### TimingBar (signature component)

@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import gsap from 'gsap';
 	import ThemeToggle from './ThemeToggle.svelte';
+	import { ETLIST, ETLIST_VIEWBOX, PICK_S, PICK_S_VIEWBOX } from '#lib/components/ui/wordmark.js';
 	import {
 		sidebar,
 		initSidebar,
@@ -192,29 +193,33 @@ right when hover-expanded. In pinned-expanded mode the spacer widens so content 
 		<div class="flex h-16 shrink-0 items-center px-2">
 			<a
 				href="/dashboard"
+				aria-label="Setlist"
 				class="focus-live flex items-center rounded-lg text-accent-500 dark:text-accent-hot"
 			>
 				<span class="flex h-10 w-10 shrink-0 items-center justify-center">
-					<!-- list-music glyph: the setlist mark -->
+					<!-- The pick is the wordmark's S: the collapsed rail shows it alone, like the favicon -->
 					<svg
 						xmlns="http://www.w3.org/2000/svg"
-						width="22"
-						height="22"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
+						width="21.4"
+						height="25"
+						viewBox={PICK_S_VIEWBOX}
+						aria-hidden="true"
 					>
-						<path d="M21 15V6"></path>
-						<path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"></path>
-						<path d="M12 12H3"></path>
-						<path d="M16 6H3"></path>
-						<path d="M12 18H3"></path>
+						<path fill="currentColor" fill-rule="evenodd" d={PICK_S} />
 					</svg>
 				</span>
-				<span class="nav-label font-display text-2xl whitespace-nowrap">Setlist</span>
+				<!-- The rest of the word, pulled left to where it sits after the pick in the wordmark -->
+				<span class="nav-label -ml-[9.5px] flex">
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						width="64"
+						height="25"
+						viewBox={ETLIST_VIEWBOX}
+						aria-hidden="true"
+					>
+						<path fill="currentColor" d={ETLIST} />
+					</svg>
+				</span>
 			</a>
 		</div>
 

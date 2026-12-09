@@ -16,6 +16,7 @@ import {
 	type RigFileSource
 } from './rigStore.js';
 import { AttackDetector } from './attackDetector.js';
+import { PitchTracker, type TunerReading } from './pitchDetector.js';
 import type { RigCloud } from './rigCloud.js';
 
 /**
@@ -134,6 +135,8 @@ const PRESETS_KEY = 'practice:rig:presets:v1';
 const LIMITING_DB = -0.5;
 /** How long after the last pick attack the rig still counts as being played */
 const PLAYING_HOLD_MS = 5000;
+/** The tuner reads every few frames: steady enough to watch, and cheap */
+const TUNER_EVERY_FRAMES = 3;
 /** NAM models report their loudness; this evens them out, as the NAM plugin does */
 const MODEL_LOUDNESS_DB = -18;
 /** A model's metadata isn't trusted to ask for more than this either way */
@@ -389,6 +392,13 @@ type Graph = {
 	input: GainNode;
 	analyser: AnalyserNode;
 	samples: Float32Array<ArrayBuffer>;
+	/**
+	 * A longer window for the tuner: a low E's period is 12 ms, which the meter's 21 ms
+	 * barely holds twice. It hangs off the meter's analyser, which passes its input
+	 * through, because #route disconnects everything leaving `input` on every change.
+	 */
+	tunerAnalyser: AnalyserNode;
+	tunerSamples: Float32Array<ArrayBuffer>;
 	/** Created the first time a model is chosen, then reused for every model */
 	ampNode: Promise<NamNode> | null;
 	/** The same for the pedal: a node of its own, only once a pedal is chosen */
@@ -430,6 +440,7 @@ function buildGraph(
 	const splitter = ctx.createChannelSplitter(channels);
 	const input = ctx.createGain();
 	const analyser = ctx.createAnalyser();
+	const tunerAnalyser = ctx.createAnalyser();
 	const pedalOut = ctx.createGain();
 	const ampOut = ctx.createGain();
 	const lowCut = ctx.createBiquadFilter();
@@ -442,6 +453,8 @@ function buildGraph(
 
 	input.gain.value = dbToGain(setup.inputDb);
 	analyser.fftSize = 1024;
+	// Twice the window at 88.2 and 96 kHz, so a bass's low notes still fit a few periods
+	tunerAnalyser.fftSize = ctx.sampleRate > 50_000 ? 8192 : 4096;
 	outAnalyser.fftSize = 1024;
 	lowCut.type = 'highpass';
 	lowCut.frequency.value = setup.lowCut;
@@ -457,6 +470,7 @@ function buildGraph(
 
 	source.connect(splitter);
 	input.connect(analyser);
+	analyser.connect(tunerAnalyser);
 	input.connect(pedalOut).connect(ampOut);
 	ampOut.connect(lowCut).connect(highCut);
 	for (const gain of irGains) gain.connect(post);
@@ -470,6 +484,8 @@ function buildGraph(
 		input,
 		analyser,
 		samples: new Float32Array(analyser.fftSize),
+		tunerAnalyser,
+		tunerSamples: new Float32Array(tunerAnalyser.fftSize),
 		ampNode: null,
 		pedalNode: null,
 		amp: null,
@@ -520,6 +536,15 @@ class Rig {
 	syncState = $state<RigSyncState>('off');
 	/** Rig panels on screen. With none, the app shell shows a way to turn the rig off. */
 	panels = $state(0);
+	/** Tuning: the headphones go quiet, as with a tuner pedal. Never restored on reload. */
+	tunerOn = $state(false);
+	/** The note the tuner hears, or null before it's heard one */
+	tuning = $state<TunerReading | null>(null);
+	/**
+	 * Tuner switches on screen. The tuner mutes the headphones, so it only stays on where
+	 * it can be seen: leaving the last screen with one turns it off (see TunerSwitch).
+	 */
+	tunerViews = 0;
 
 	/** The saved rig that matches what's dialed in now, if one does */
 	activePresetId = $derived.by(() => {
@@ -541,6 +566,8 @@ class Rig {
 	#raf = 0;
 	#lastAttack = 0;
 	#attacks = new AttackDetector();
+	#pitch = new PitchTracker();
+	#tunerFrame = 0;
 	#lastLatency = 0;
 	/** Bumped by every open and stop, so a slow open that's been overtaken backs out */
 	#openSeq = 0;
@@ -650,10 +677,17 @@ class Rig {
 							owner: cloud.userId
 						});
 						this.irs = [...this.irs.filter((file) => file.id !== saved.id), saved];
-					} else if (mine.name !== ir.name || mine.owner !== cloud.userId) {
-						// Renamed on another device, or sent up before this browser noted it
-						await updateRigFile('irs', ir.id, { name: ir.name, owner: cloud.userId });
-						this.#patchIr(ir.id, { name: ir.name, owner: cloud.userId });
+					} else if (mine.owner !== cloud.userId) {
+						// Sent up before this browser noted it: the page was closed or reloaded
+						// mid-upload. Anything done here since is newer than the account's copy,
+						// so a rename made while it was on its way goes up, not the other way.
+						if (mine.name !== ir.name) await cloud.rename(ir.id, mine.name);
+						await updateRigFile('irs', ir.id, { owner: cloud.userId });
+						this.#patchIr(ir.id, { owner: cloud.userId });
+					} else if (mine.name !== ir.name) {
+						// Renamed on another device
+						await updateRigFile('irs', ir.id, { name: ir.name });
+						this.#patchIr(ir.id, { name: ir.name });
 					}
 				} catch {
 					failed = true;
@@ -773,6 +807,29 @@ class Rig {
 		this.#openSeq++;
 		this.#teardown();
 		this.busy = false;
+		this.tunerOn = false;
+	}
+
+	/**
+	 * Tune up. The headphones go quiet while it's on, but a take being recorded doesn't:
+	 * the recorder listens before the headphone level. Turning it on with the rig off
+	 * turns the rig on, so plugging in and tuning is one press.
+	 */
+	async setTuner(on: boolean) {
+		if (on === this.tunerOn) return;
+		this.tunerOn = on;
+		this.#pitch.reset();
+		this.tuning = null;
+		this.#ramp(this.#graph?.level.gain, this.#headphoneLevel());
+		if (on && !this.monitoring && !this.busy) {
+			await this.start();
+			if (!this.monitoring) this.tunerOn = false;
+		}
+	}
+
+	/** What the headphones get: nothing while tuning */
+	#headphoneLevel(): number {
+		return this.tunerOn ? 0 : this.setup.level;
 	}
 
 	async selectDevice(id: string) {
@@ -795,7 +852,7 @@ class Rig {
 		this.#ramp(graph.input.gain, dbToGain(setup.inputDb));
 		this.#ramp(graph.lowCut.frequency, setup.lowCut);
 		this.#ramp(graph.highCut.frequency, setup.highCut);
-		this.#ramp(graph.level.gain, setup.level);
+		this.#ramp(graph.level.gain, this.#headphoneLevel());
 		this.#connectChannel();
 		await Promise.all([this.#loadModel(), this.#loadPedal(), this.#loadIrs()]);
 	}
@@ -931,7 +988,7 @@ class Rig {
 
 	setLevel(level: number) {
 		this.#updateSetup({ level });
-		this.#ramp(this.#graph?.level.gain, level);
+		this.#ramp(this.#graph?.level.gain, this.#headphoneLevel());
 	}
 
 	/** A .nam file, for the amp or the pedal in front of it */
@@ -1277,6 +1334,7 @@ class Rig {
 			this.#ctx = ctx;
 			this.sampleRate = ctx.sampleRate;
 			this.#graph = buildGraph(ctx, stream, this.channelCount, this.setup);
+			this.#graph.level.gain.value = this.#headphoneLevel();
 			this.#connectChannel();
 			track.addEventListener('ended', () => {
 				if (this.#stream !== stream) return;
@@ -1324,6 +1382,8 @@ class Rig {
 		this.limiting = false;
 		this.latencyMs = null;
 		this.sampleRate = null;
+		this.tuning = null;
+		this.#pitch.reset();
 	}
 
 	#connectChannel() {
@@ -1556,6 +1616,20 @@ class Rig {
 		graph.outAnalyser.getFloatTimeDomainData(graph.outSamples);
 		this.outDb = meterFall(this.outDb, blockPeakDb(graph.outSamples));
 		this.limiting = graph.limiter.reduction < LIMITING_DB;
+
+		if (this.tunerOn && ++this.#tunerFrame % TUNER_EVERY_FRAMES === 0) {
+			graph.tunerAnalyser.getFloatTimeDomainData(graph.tunerSamples);
+			const reading = this.#pitch.feed(graph.tunerSamples, ctx.sampleRate);
+			// Only a change is worth a render
+			if (
+				reading?.name !== this.tuning?.name ||
+				reading?.octave !== this.tuning?.octave ||
+				reading?.cents !== this.tuning?.cents ||
+				reading?.held !== this.tuning?.held
+			) {
+				this.tuning = reading;
+			}
+		}
 
 		if (now - this.#lastLatency > 1000) {
 			this.#lastLatency = now;

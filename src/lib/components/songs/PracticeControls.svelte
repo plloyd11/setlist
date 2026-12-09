@@ -62,69 +62,73 @@
 <div class={panel}>
 	<!-- Amp head: the two pots, then how the loop and the transport behave. Arming
 	     the loop is on the transport. -->
-	<div class="flex flex-wrap items-start gap-x-5 gap-y-3 px-4 py-3">
-		<Knob value={volume} label="Volume" format={percent} {disabled} onchange={onvolumechange} />
-		<Knob
-			value={speed}
-			min={SPEED_DETENTS[0]}
-			max={SPEED_DETENTS[SPEED_DETENTS.length - 1]}
-			detents={[...SPEED_DETENTS]}
-			label="Speed"
-			format={percent}
-			{disabled}
-			onchange={onspeedchange}
-		/>
+	<div class="px-4 py-3">
+		<div class="flex flex-wrap items-start gap-x-5 gap-y-3">
+			<Knob value={volume} label="Volume" format={percent} {disabled} onchange={onvolumechange} />
+			<Knob
+				value={speed}
+				min={SPEED_DETENTS[0]}
+				max={SPEED_DETENTS[SPEED_DETENTS.length - 1]}
+				detents={[...SPEED_DETENTS]}
+				label="Speed"
+				format={percent}
+				{disabled}
+				onchange={onspeedchange}
+			/>
 
-		<div class="min-w-0 flex-1">
-			<p class={microLabel}>Loop</p>
-			<div class="flex h-7 items-center gap-1">
-				<p
-					data-testid="loop-reading"
-					class="text-sm font-medium {loop
-						? 'text-surface-900 dark:text-surface-100'
-						: 'text-surface-500 dark:text-surface-300'}"
-				>
-					{#if loop}
-						{formatDuration(Math.round(loop.start))}–{formatDuration(Math.round(loop.end))}
-					{:else}
-						Not set
-					{/if}
-				</p>
-				{#if loop}
-					<button
-						type="button"
-						onclick={onloopclear}
-						{disabled}
-						aria-label="Clear loop"
-						title="Clear loop"
-						class="focus-live flex h-7 w-7 items-center justify-center rounded-md text-base leading-none text-surface-500 hover:bg-surface-100 hover:text-surface-800 disabled:opacity-50 dark:text-surface-300 dark:hover:bg-surface-700 dark:hover:text-surface-100"
+			<div class="min-w-0 flex-1">
+				<p class={microLabel}>Loop</p>
+				<div class="flex h-7 items-center gap-1">
+					<p
+						data-testid="loop-reading"
+						class="text-sm font-medium {loop
+							? 'text-surface-900 dark:text-surface-100'
+							: 'text-surface-500 dark:text-surface-300'}"
 					>
-						&times;
-					</button>
-				{/if}
+						{#if loop}
+							{formatDuration(Math.round(loop.start))}–{formatDuration(Math.round(loop.end))}
+						{:else}
+							Not set
+						{/if}
+					</p>
+					{#if loop}
+						<button
+							type="button"
+							onclick={onloopclear}
+							{disabled}
+							aria-label="Clear loop"
+							title="Clear loop"
+							class="focus-live flex h-7 w-7 items-center justify-center rounded-md text-base leading-none text-surface-500 hover:bg-surface-100 hover:text-surface-800 disabled:opacity-50 dark:text-surface-300 dark:hover:bg-surface-700 dark:hover:text-surface-100"
+						>
+							&times;
+						</button>
+					{/if}
+				</div>
 			</div>
-			<div class="mt-1 flex flex-wrap items-center gap-1.5">
-				<button
-					type="button"
-					onclick={onprerolltoggle}
-					{disabled}
-					aria-pressed={preRoll}
-					title="Back up 2 seconds before every pass of the loop"
-					class={toggle(preRoll)}
-				>
-					Pre-roll 2s
-				</button>
-				<button
-					type="button"
-					onclick={onreturnonstoptoggle}
-					{disabled}
-					aria-pressed={returnOnStop}
-					title="Stopping goes back to where you started, so every pass begins at the same spot. Shift+Space does the other."
-					class={toggle(returnOnStop)}
-				>
-					Return on stop
-				</button>
-			</div>
+		</div>
+
+		<!-- How the loop and the transport behave, in a row under the pots -->
+		<div class="mt-3 flex flex-wrap items-center gap-1.5">
+			<button
+				type="button"
+				onclick={onprerolltoggle}
+				{disabled}
+				aria-pressed={preRoll}
+				title="Back up 2 seconds before every pass of the loop"
+				class={toggle(preRoll)}
+			>
+				Pre-roll 2s
+			</button>
+			<button
+				type="button"
+				onclick={onreturnonstoptoggle}
+				{disabled}
+				aria-pressed={returnOnStop}
+				title="Stopping goes back to where you started, so every pass begins at the same spot. Shift+Space does the other."
+				class={toggle(returnOnStop)}
+			>
+				Return on stop
+			</button>
 		</div>
 	</div>
 

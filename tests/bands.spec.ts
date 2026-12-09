@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 import { createSecondUser } from './helpers/multi-user';
-import { createBand, createSong } from './helpers/factories';
+import { createBand, createSetlist, createSong } from './helpers/factories';
 import { safeDelete } from './helpers/cleanup';
 import { adminClient } from './helpers/supabase-admin';
 import { faker } from '@faker-js/faker';
@@ -159,6 +159,109 @@ test.describe('Band setlist collaboration (BAND-05)', () => {
 		} finally {
 			await userB.cleanup();
 			await safeDelete('bands', band.id);
+		}
+	});
+});
+
+test.describe('Moving a personal set to a band', () => {
+	test('moves the set and shares the songs the band lacks', async ({ page, testUser }) => {
+		const band = await createBand(page, testUser.id);
+		const shared = await createSong(page, testUser.id);
+		const unshared = await createSong(page, testUser.id);
+		const setlist = await createSetlist(page, testUser.id);
+
+		try {
+			// One song is already the band's: it mustn't be linked twice
+			await adminClient
+				.from('band_songs')
+				.insert({ band_id: band.id, song_id: shared.id, added_by: testUser.id });
+			const { error } = await adminClient.from('setlist_songs').insert([
+				{ setlist_id: setlist.id, song_id: shared.id, position: 0 },
+				{ setlist_id: setlist.id, gap_seconds: 30, gap_label: 'Tune', position: 1 },
+				{ setlist_id: setlist.id, song_id: unshared.id, position: 2 }
+			]);
+			if (error) throw new Error(`Setup setlist_songs failed: ${error.message}`);
+
+			await page.goto(`/setlists/${setlist.id}`);
+			await page.getByRole('button', { name: 'Move to band' }).click();
+			const dialog = page.getByRole('dialog', { name: 'Move to a band' });
+			await dialog.getByLabel('Band').selectOption({ label: band.name });
+			await dialog.getByRole('button', { name: `Move to ${band.name}` }).click();
+
+			await expect(page).toHaveURL(new RegExp(`/bands/${band.id}/setlists/${setlist.id}`));
+			await expect(page.getByText(unshared.title).first()).toBeVisible();
+
+			const { data: moved } = await adminClient
+				.from('setlists')
+				.select('band_id, user_id')
+				.eq('id', setlist.id)
+				.single();
+			expect(moved).toEqual({ band_id: band.id, user_id: testUser.id });
+			const { data: links } = await adminClient
+				.from('band_songs')
+				.select('song_id')
+				.eq('band_id', band.id);
+			expect((links ?? []).map((l) => l.song_id).sort()).toEqual([shared.id, unshared.id].sort());
+		} finally {
+			await safeDelete('setlists', setlist.id);
+			await safeDelete('bands', band.id);
+			await safeDelete('songs', shared.id);
+			await safeDelete('songs', unshared.id);
+		}
+	});
+
+	test("won't move a set holding someone else's song", async ({ page, browser, testUser }) => {
+		const band = await createBand(page, testUser.id);
+		const userB = await createSecondUser(browser);
+		let otherBandId: string | null = null;
+		let theirSongId: string | null = null;
+		const setlist = await createSetlist(page, testUser.id);
+
+		try {
+			// B's song reaches the test user through a second band they're both in
+			const { data: otherBand } = await adminClient
+				.from('bands')
+				.insert({ owner_id: userB.user.id, name: `Other ${faker.string.alphanumeric(6)}` })
+				.select()
+				.single();
+			otherBandId = otherBand!.id;
+			await adminClient.from('band_members').insert([
+				{ band_id: otherBandId, user_id: userB.user.id, role: 'owner' },
+				{ band_id: otherBandId, user_id: testUser.id, role: 'member' }
+			]);
+			const title = `Theirs ${faker.string.alphanumeric(6)}`;
+			const { data: theirSong } = await adminClient
+				.from('songs')
+				.insert({ user_id: userB.user.id, title, duration_seconds: 200 })
+				.select()
+				.single();
+			theirSongId = theirSong!.id;
+			await adminClient
+				.from('band_songs')
+				.insert({ band_id: otherBandId, song_id: theirSongId, added_by: userB.user.id });
+			await adminClient
+				.from('setlist_songs')
+				.insert({ setlist_id: setlist.id, song_id: theirSongId, position: 0 });
+
+			await page.goto(`/setlists/${setlist.id}`);
+			await page.getByRole('button', { name: 'Move to band' }).click();
+			const dialog = page.getByRole('dialog', { name: 'Move to a band' });
+			await dialog.getByLabel('Band').selectOption({ label: band.name });
+			await dialog.getByRole('button', { name: `Move to ${band.name}` }).click();
+
+			await expect(dialog.getByRole('alert')).toContainText(title);
+			const { data: still } = await adminClient
+				.from('setlists')
+				.select('band_id')
+				.eq('id', setlist.id)
+				.single();
+			expect(still?.band_id).toBeNull();
+		} finally {
+			await safeDelete('setlists', setlist.id);
+			await safeDelete('bands', band.id);
+			if (otherBandId) await safeDelete('bands', otherBandId);
+			if (theirSongId) await safeDelete('songs', theirSongId);
+			await userB.cleanup();
 		}
 	});
 });

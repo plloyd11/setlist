@@ -142,6 +142,163 @@ test.describe('Today', () => {
 	});
 });
 
+/** Songs for a user, straight into the table: these tests are about Today, not adding songs */
+async function seedSongs(userId: string, titles: string[]) {
+	const { data, error } = await adminClient
+		.from('songs')
+		.insert(titles.map((title) => ({ user_id: userId, title, duration_seconds: 200 })))
+		.select('id, title');
+	if (error || !data) throw new Error(error?.message ?? 'no songs');
+	return titles.map((title) => data.find((song) => song.title === title)!);
+}
+
+async function seedGig(userId: string, gigDate: string, songs: { id: string }[]) {
+	const { data: set, error } = await adminClient
+		.from('setlists')
+		.insert({ user_id: userId, name: 'Prep Gig', gig_date: gigDate, venue: 'The Junction' })
+		.select()
+		.single();
+	if (error) throw new Error(error.message);
+	await adminClient
+		.from('setlist_songs')
+		.insert(songs.map((song, position) => ({ setlist_id: set.id, song_id: song.id, position })));
+	return set;
+}
+
+async function chooseMinutes(page: import('@playwright/test').Page, minutes: number) {
+	await page.getByRole('button', { name: `${minutes} minutes` }).click();
+}
+
+test.describe('Gig prep in Today', () => {
+	test('close to the gig, its songs lead: worst and longest left first, solid ones out', async ({
+		browser
+	}) => {
+		const user = await createSecondUser(browser);
+		const { page } = user;
+		try {
+			const [flagA, flagB, solid, yesterday, never] = await seedSongs(user.user.id, [
+				'Flagged Alpha',
+				'Flagged Beta',
+				'Gig Solid',
+				'Gig Yesterday',
+				'Gig Never'
+			]);
+			await adminClient.from('song_practice').insert([
+				{ user_id: user.user.id, song_id: flagA.id, status: 'needs_work' },
+				{ user_id: user.user.id, song_id: flagB.id, status: 'needs_work' },
+				{ user_id: user.user.id, song_id: solid.id, status: 'solid' }
+			]);
+			await seedGig(user.user.id, daysFromNow(5), [solid, yesterday, never]);
+
+			// Practiced yesterday, for five minutes
+			const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+			const { data: session } = await adminClient
+				.from('practice_sessions')
+				.insert({ user_id: user.user.id, started_at: dayAgo, last_active_at: dayAgo })
+				.select()
+				.single();
+			await adminClient.from('practice_session_items').insert({
+				session_id: session!.id,
+				kind: 'song',
+				song_id: yesterday.id,
+				label: 'Gig Yesterday',
+				practice_seconds: 300,
+				created_at: dayAgo
+			});
+
+			await page.goto('/practice');
+			await expect(page.getByText('1 of 3 songs solid')).toBeVisible();
+			await chooseMinutes(page, 45);
+
+			const steps = page.getByRole('region', { name: "Today's session" }).getByRole('listitem');
+			await expect(steps).toHaveCount(3);
+			await expect(steps.nth(0)).toContainText('Gig Never');
+			await expect(steps.nth(0)).toContainText('For the gig');
+			await expect(steps.nth(0)).toContainText('Not practiced yet');
+			await expect(steps.nth(1)).toContainText('Gig Yesterday');
+			await expect(steps.nth(1)).toContainText('Practiced yesterday');
+			await expect(steps.nth(2)).toContainText('Flagged Alpha');
+			await expect(steps.nth(2)).not.toContainText('For the gig');
+			// Solid on the set means left out, not shown as if it were unmarked
+			await expect(page.getByRole('region', { name: "Today's session" })).not.toContainText(
+				'Gig Solid'
+			);
+		} finally {
+			await user.cleanup();
+		}
+	});
+
+	test('further off, the gig takes turns with the songs you have flagged', async ({ browser }) => {
+		const user = await createSecondUser(browser);
+		const { page } = user;
+		try {
+			const [flagA, flagB, gigOne, gigTwo] = await seedSongs(user.user.id, [
+				'Flagged One',
+				'Flagged Two',
+				'Far Gig One',
+				'Far Gig Two'
+			]);
+			await adminClient.from('song_practice').insert([
+				{ user_id: user.user.id, song_id: flagA.id, status: 'needs_work' },
+				{ user_id: user.user.id, song_id: flagB.id, status: 'learning' }
+			]);
+			await seedGig(user.user.id, daysFromNow(30), [gigOne, gigTwo]);
+
+			await page.goto('/practice');
+			await expect(page.getByText(/In 30 days/)).toBeVisible();
+			await chooseMinutes(page, 30);
+
+			const steps = page.getByRole('region', { name: "Today's session" }).getByRole('listitem');
+			await expect(steps).toHaveCount(2);
+			await expect(steps.nth(0)).toContainText('Flagged One');
+			await expect(steps.nth(1)).toContainText('Far Gig One');
+			await expect(steps.nth(1)).toContainText('For the gig');
+		} finally {
+			await user.cleanup();
+		}
+	});
+
+	// The server runs on UTC. One of these zones is always on a different date from it.
+	for (const zone of ['Pacific/Pago_Pago', 'Pacific/Kiritimati']) {
+		test(`knows which day it is in ${zone}`, async ({ browser }) => {
+			const inZone = (z: string | undefined, days = 0) => {
+				const parts = new Intl.DateTimeFormat('en-US', {
+					timeZone: z,
+					year: 'numeric',
+					month: '2-digit',
+					day: '2-digit'
+				}).formatToParts(new Date(Date.now() + days * 86_400_000));
+				const part = (type: string) => parts.find((p) => p.type === type)?.value;
+				return `${part('year')}-${part('month')}-${part('day')}`;
+			};
+			const serverToday = inZone('UTC');
+			const localToday = inZone(zone);
+			test.skip(localToday === serverToday, 'Same date as the server at the moment');
+
+			const { page, user, cleanup } = await createSecondUser(browser);
+			const context = await browser.newContext({
+				storageState: await page.context().storageState(),
+				baseURL: 'http://localhost:5173',
+				timezoneId: zone
+			});
+			try {
+				const [song] = await seedSongs(user.id, ['Zone Song']);
+				// Behind the server, tonight's gig is yesterday to it and must still show.
+				// Ahead of it, today's gig is tomorrow to the server and must say Tonight.
+				await seedGig(user.id, localToday, [song]);
+
+				const localPage = await context.newPage();
+				await localPage.goto('/practice');
+				await expect(localPage.getByRole('heading', { name: 'Prep Gig' })).toBeVisible();
+				await expect(localPage.getByText(/Tonight/)).toBeVisible();
+			} finally {
+				await context.close();
+				await cleanup();
+			}
+		});
+	}
+});
+
 test.describe('Shed list', () => {
 	test('lists your songs and your bands, searches, filters by setlist, and hides others', async ({
 		page,
