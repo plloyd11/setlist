@@ -68,9 +68,10 @@ export function parseFileUpload(formData: FormData, ownerField: string, folder: 
  * Handler for the song chart/tab upload form action. The file is already in
  * storage (uploaded client-side, same flow as song audio); this validates the
  * metadata and records the song_files row. song_id comes from the form, but
- * RLS restricts the insert to the song's owner and a table CHECK ties
- * storage_path to song_id, so a forged value can only fail — never attach a
- * file to someone else's song.
+ * RLS restricts the insert to the song's owner and members of a band it's in,
+ * and a table CHECK ties storage_path to song_id, so a forged value can only
+ * fail, never attach a file to a song the caller can't see. uploaded_by
+ * defaults to the caller and RLS holds it there.
  */
 export async function processSongFileUpload(supabase: SupabaseClient, request: Request) {
 	const parsed = parseFileUpload(await request.formData(), 'song_id', 'songs');
@@ -92,7 +93,8 @@ export async function processSongFileUpload(supabase: SupabaseClient, request: R
 
 /**
  * Handler for the song chart/tab delete form actions (personal + band songs
- * pages). RLS restricts the delete to the song's owner; storage removal is
+ * pages). RLS restricts the delete to the song's owner and the chart's
+ * uploader (while they're still in a band the song is in); storage removal is
  * best-effort — a failure orphans the object (accepted tradeoff), it never
  * blocks the delete.
  */

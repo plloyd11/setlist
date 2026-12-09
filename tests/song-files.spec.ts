@@ -2,7 +2,9 @@
  * Song charts & tabs E2E tests (FILE-01..02).
  *
  * REQUIRES migration 20260612023803_create_song_files.sql to be applied
- * (song_files table + the private 'song-files' storage bucket).
+ * (song_files table + the private 'song-files' storage bucket),
+ * and 20261209133251_band_members_add_song_files.sql for FILE-02 (members add
+ * charts).
  *
  * Uploads go through the real dropzone (signed-URL PUT direct to storage,
  * then the uploadFile action records the row) — same flow as production.
@@ -56,15 +58,15 @@ test.describe('Song charts upload and manage (FILE-01)', () => {
 	});
 });
 
-test.describe('Song charts band visibility (FILE-02)', () => {
-	test('band member sees charts read-only and can open them', async ({
+test.describe('Song charts in a band (FILE-02)', () => {
+	test('band member opens charts, adds their own, and manages only theirs', async ({
 		page,
 		browser,
 		testUser
 	}) => {
 		const band = await createBand(page, testUser.id);
 		const song = await createSong(page, testUser.id, { title: 'Shared Chart Song' });
-		const file = await createSongFile(song.id, { label: 'Lead sheet' });
+		const file = await createSongFile(song.id, { label: 'Lead sheet', uploaded_by: testUser.id });
 		const userB = await createSecondUser(browser);
 
 		try {
@@ -82,11 +84,11 @@ test.describe('Song charts band visibility (FILE-02)', () => {
 			const panel = userB.page.getByRole('dialog');
 			await expect(panel).toBeVisible();
 
-			// Chart is listed, but a non-owner gets no manage controls or upload zone
+			// The owner's chart is listed, and stays the owner's to rename or delete
 			await expect(panel.getByText('Lead sheet')).toBeVisible();
 			await expect(panel.getByLabel('Rename Lead sheet')).not.toBeVisible();
 			await expect(panel.getByLabel('Delete Lead sheet')).not.toBeVisible();
-			await expect(panel.getByRole('button', { name: 'Upload chart' })).not.toBeVisible();
+			await expect(panel.getByText("Only the song's owner")).not.toBeVisible();
 
 			// Open mints a signed URL through the member's RLS-scoped client.
 			// Headless Chromium has no PDF viewer, so the popup's navigation turns
@@ -103,6 +105,22 @@ test.describe('Song charts band visibility (FILE-02)', () => {
 			await popupPromise;
 			const req = await signedNav;
 			expect(req.url()).toContain(`/storage/v1/object/sign/song-files/songs/${song.id}/`);
+
+			// Any member can add a chart. With no label its row is named by the file,
+			// so "Delete sample.pdf" is the member's row, not the owner's Lead sheet.
+			await panel.locator('input[type="file"][accept*=".pdf"]').setInputFiles(PDF_FIXTURE);
+			await panel.getByRole('button', { name: 'Upload chart' }).click();
+			await expect(panel.getByLabel('Delete sample.pdf')).toBeVisible({ timeout: 15_000 });
+			await expect(panel.getByText('2 charts')).toBeVisible();
+			await expect(panel.getByLabel('Rename sample.pdf')).toBeVisible();
+
+			// ...and delete the one they added, storage object included
+			await panel.getByLabel('Delete sample.pdf').click();
+			await userB.page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+			await expect(panel.getByText('1 chart')).toBeVisible();
+			await expect(panel.getByText('Lead sheet')).toBeVisible();
+			const { data: left } = await adminClient.storage.from('song-files').list(`songs/${song.id}`);
+			expect((left ?? []).map((o) => `songs/${song.id}/${o.name}`)).toEqual([file.storage_path]);
 		} finally {
 			await userB.cleanup();
 			await safeDelete('song_files', file.id);

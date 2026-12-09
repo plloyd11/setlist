@@ -19,6 +19,7 @@
 		files = [],
 		supabase,
 		canManage = true,
+		userId = null,
 		updateAction = '?/updateSong',
 		uploadAction = '?/uploadAudio',
 		deleteAudioAction = '?/deleteAudio',
@@ -32,7 +33,10 @@
 		variants: Variant[];
 		files?: SongFile[];
 		supabase: SupabaseClient;
+		/** The song's owner: manages its rehearsal audio and every chart on it */
 		canManage?: boolean;
+		/** Who's looking. Anyone who can open the panel can add a chart, and manage the ones they added */
+		userId?: string | null;
 		updateAction?: string;
 		uploadAction?: string;
 		deleteAudioAction?: string;
@@ -57,7 +61,7 @@
 	let deleteInput: HTMLInputElement;
 	let deleteFileForm: HTMLFormElement;
 	let deleteFileInput: HTMLInputElement;
-	// Only there for the song's owner
+	// The audio zone is only there for the song's owner, the chart zone for anyone who can open the panel
 	let audioZone = $state<AudioUploadZone>();
 	let fileZone = $state<FileUploadZone>();
 
@@ -226,6 +230,11 @@
 			deleteInput.value = v.id;
 			deleteForm.requestSubmit();
 		}
+	}
+
+	// A chart is the owner's to manage, and its uploader's; RLS holds the same line
+	function ownsFile(f: SongFile): boolean {
+		return !!userId && f.uploaded_by === userId;
 	}
 
 	async function handleDeleteFile(f: SongFile) {
@@ -409,7 +418,7 @@
 						</svg>
 					</button>
 				{/if}
-				{#if canManage}
+				{#if canManage || (file !== null && ownsFile(file))}
 					<button
 						type="button"
 						data-rename={item.id}
@@ -720,9 +729,7 @@
 				</ul>
 			{:else}
 				<p class="mt-4 text-sm text-surface-600 dark:text-surface-300">
-					No charts yet{canManage
-						? '. Add a tab or chord chart to practice with.'
-						: ". Only the song's owner can upload charts."}
+					No charts yet. Add a tab or chord chart to practice with.
 				</p>
 			{/if}
 
@@ -730,49 +737,47 @@
 				<p role="alert" class="mt-2 text-sm text-danger-600 dark:text-danger-300">{fileError}</p>
 			{/if}
 
-			{#if canManage}
-				<div class={files.length > 0 ? 'mt-2' : 'mt-3'}>
-					<FileUploadZone
-						bind:this={fileZone}
-						{supabase}
-						bucket="song-files"
-						makePath={(ext) => `songs/${song.id}/${crypto.randomUUID()}.${ext}`}
-						action={uploadFileAction}
-						uploadLabel="Upload chart"
-						compact
-						bind:busy={fileUploadBusy}
-						oncancel={() => (fileLabel = '')}
-						onsuccess={async (_data, update) => {
-							fileLabel = '';
-							await update({ reset: true });
-						}}
-					>
-						{#snippet details()}
-							<label class="mt-3 block">
-								<span class={fieldLabel}>
-									Label
-									<span class="font-normal text-surface-500 dark:text-surface-300">(optional)</span>
-								</span>
-								<input
-									type="text"
-									bind:value={fileLabel}
-									placeholder={'e.g. "Rhythm tab"'}
-									maxlength={MAX_LABEL_LENGTH}
-									disabled={fileUploadBusy}
-									onkeydown={(e) => {
-										if (e.key === 'Enter') fileZone?.submit();
-									}}
-									class={field}
-								/>
-							</label>
-						{/snippet}
-						{#snippet fields()}
-							<input type="hidden" name="song_id" value={song.id} />
-							<input type="hidden" name="label" value={fileLabel} />
-						{/snippet}
-					</FileUploadZone>
-				</div>
-			{/if}
+			<div class={files.length > 0 ? 'mt-2' : 'mt-3'}>
+				<FileUploadZone
+					bind:this={fileZone}
+					{supabase}
+					bucket="song-files"
+					makePath={(ext) => `songs/${song.id}/${crypto.randomUUID()}.${ext}`}
+					action={uploadFileAction}
+					uploadLabel="Upload chart"
+					compact
+					bind:busy={fileUploadBusy}
+					oncancel={() => (fileLabel = '')}
+					onsuccess={async (_data, update) => {
+						fileLabel = '';
+						await update({ reset: true });
+					}}
+				>
+					{#snippet details()}
+						<label class="mt-3 block">
+							<span class={fieldLabel}>
+								Label
+								<span class="font-normal text-surface-500 dark:text-surface-300">(optional)</span>
+							</span>
+							<input
+								type="text"
+								bind:value={fileLabel}
+								placeholder={'e.g. "Rhythm tab"'}
+								maxlength={MAX_LABEL_LENGTH}
+								disabled={fileUploadBusy}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') fileZone?.submit();
+								}}
+								class={field}
+							/>
+						</label>
+					{/snippet}
+					{#snippet fields()}
+						<input type="hidden" name="song_id" value={song.id} />
+						<input type="hidden" name="label" value={fileLabel} />
+					{/snippet}
+				</FileUploadZone>
+			</div>
 		</section>
 
 		{#if ondelete}

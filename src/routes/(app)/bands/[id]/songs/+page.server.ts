@@ -197,8 +197,8 @@ export const actions: Actions = {
 		return { updated: true };
 	},
 
-	// RLS makes both owner-only: a non-owner member's insert/delete is
-	// rejected even though the actions are reachable from the band page.
+	// Rehearsal audio is the owner's: RLS rejects a member's insert or delete
+	// even though the actions are reachable from the band page.
 	uploadAudio: async ({ request, locals: { supabase, safeGetSession } }) => {
 		const { session } = await safeGetSession();
 		if (!session) {
@@ -217,6 +217,8 @@ export const actions: Actions = {
 		return processSongAudioDelete(supabase, request);
 	},
 
+	// Charts are the band's: any member can add one to a band song. RLS lets
+	// the song's owner delete any of them and a member only their own.
 	uploadFile: async ({ request, locals: { supabase, safeGetSession } }) => {
 		const { session } = await safeGetSession();
 		if (!session) {

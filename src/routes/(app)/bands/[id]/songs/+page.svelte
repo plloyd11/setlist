@@ -556,6 +556,7 @@
 		files={selectedSong.files}
 		supabase={data.supabase}
 		canManage={selectedSong.ownerId === data.user?.id}
+		userId={data.user?.id}
 		practiceHref="/songs/{selectedSong.songId}/practice?from=/bands/{data.band.id}/songs"
 		onclose={() => (selectedSongId = null)}
 	/>

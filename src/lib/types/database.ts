@@ -119,7 +119,8 @@ export interface SongAudio {
 /**
  * A chart/tab document attached to a library song — PDF, Word, Guitar Pro or TuxGuitar.
  * Visibility mirrors the song's (owner + band members when the song is
- * band-linked); only the owner uploads/manages.
+ * band-linked). The owner or anyone in a band the song is in can add one; the
+ * owner can rename or delete any of them, a member only the ones they added.
  */
 export interface SongFile {
 	id: string;
@@ -129,6 +130,8 @@ export interface SongFile {
 	file_name: string;
 	mime_type: string;
 	file_size_bytes: number;
+	/** Who added it; null for rows written outside the app */
+	uploaded_by: string | null;
 	created_at: string;
 }
 
@@ -340,7 +343,7 @@ export interface Exercise {
 }
 
 export type ExerciseAudio = Omit<SongAudio, 'song_id'> & { exercise_id: string };
-export type ExerciseFile = Omit<SongFile, 'song_id'> & { exercise_id: string };
+export type ExerciseFile = Omit<SongFile, 'song_id' | 'uploaded_by'> & { exercise_id: string };
 
 /** A cab IR a musician uploaded, kept with their account (the rig plays its browser copy) */
 export interface RigIr {

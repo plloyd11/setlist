@@ -3,7 +3,7 @@
 	import type { SongFile } from '#lib/types/database.js';
 	import TabPlayer from '#lib/components/practice/TabPlayer.svelte';
 
-	type Chart = Omit<SongFile, 'song_id'> & { signedUrl: string | null };
+	type Chart = Omit<SongFile, 'song_id' | 'uploaded_by'> & { signedUrl: string | null };
 
 	let {
 		charts,

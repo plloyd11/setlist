@@ -13,7 +13,8 @@
  * RLS-API-08 additionally requires 20260611230456_create_song_audio.sql
  * (song_audio table + the private 'song-audio' storage bucket).
  * RLS-API-09 additionally requires 20260612023803_create_song_files.sql
- * (song_files table + the private 'song-files' storage bucket).
+ * (song_files table + the private 'song-files' storage bucket)
+ * and 20261209133251_band_members_add_song_files.sql (members add charts).
  *
  * Unlike the UI specs, these talk to Supabase directly with publishable-key
  * clients signed in as two admin-created users (plus one anon client).
@@ -411,7 +412,7 @@ test.describe('API-level RLS write isolation', () => {
 		}
 	});
 
-	test('song_files visibility and storage signing follow song visibility (RLS-API-09)', async () => {
+	test('song_files: members read and add charts, and take away only their own (RLS-API-09)', async () => {
 		const storagePath = `songs/${songA.id}/${crypto.randomUUID()}.pdf`;
 		const fileBuffer = fs.readFileSync(path.resolve('tests/fixtures/sample.pdf'));
 
@@ -446,6 +447,10 @@ test.describe('API-level RLS write isolation', () => {
 					file_size_bytes: 10
 				})
 				.select();
+
+		// What B adds once they're in the band, for teardown
+		let memberPath: string | null = null;
+		let memberRowId: string | null = null;
 
 		try {
 			// Outsider B: no metadata rows, no signed URL
@@ -488,9 +493,80 @@ test.describe('API-level RLS write isolation', () => {
 			expect(memberSignError).toBeNull();
 			expect(memberSigned?.signedUrl).toBeTruthy();
 
-			// Membership grants reading, not uploading — insert stays owner-only
-			const { data: mInsert, error: mInsertError } = await forgedInsert();
-			expect(mInsertError !== null || (mInsert ?? []).length === 0).toBe(true);
+			// Membership grants adding a chart, object and row; the row goes under B's name
+			memberPath = `songs/${songA.id}/${crypto.randomUUID()}.pdf`;
+			const { error: memberUploadError } = await userB.client.storage
+				.from('song-files')
+				.upload(memberPath, fileBuffer, { contentType: 'application/pdf' });
+			expect(memberUploadError).toBeNull();
+			const { data: memberRow, error: memberInsertError } = await userB.client
+				.from('song_files')
+				.insert({
+					song_id: songA.id,
+					storage_path: memberPath,
+					file_name: 'member.pdf',
+					mime_type: 'application/pdf',
+					file_size_bytes: fileBuffer.length
+				})
+				.select('id, uploaded_by')
+				.single();
+			expect(memberInsertError).toBeNull();
+			expect(memberRow?.uploaded_by).toBe(userB.id);
+			memberRowId = memberRow?.id ?? null;
+
+			// ...but not under A's name
+			const { data: posedInsert, error: posedInsertError } = await userB.client
+				.from('song_files')
+				.insert({
+					song_id: songA.id,
+					storage_path: `songs/${songA.id}/${crypto.randomUUID()}.pdf`,
+					file_name: 'posed.pdf',
+					mime_type: 'application/pdf',
+					file_size_bytes: 10,
+					uploaded_by: userA.id
+				})
+				.select();
+			expect(posedInsertError !== null || (posedInsert ?? []).length === 0).toBe(true);
+
+			// A's chart stays A's: B can't rename it, delete its row or its object
+			const { data: renamed } = await userB.client
+				.from('song_files')
+				.update({ label: 'Taken over' })
+				.eq('id', fileRow.id)
+				.select('id');
+			expect(renamed ?? []).toHaveLength(0);
+			const { data: deletedA } = await userB.client
+				.from('song_files')
+				.delete()
+				.eq('id', fileRow.id)
+				.select('id');
+			expect(deletedA ?? []).toHaveLength(0);
+			const { data: removedA } = await userB.client.storage
+				.from('song-files')
+				.remove([storagePath]);
+			expect(removedA ?? []).toHaveLength(0);
+
+			// B's own chart is B's to take away, row and object
+			const { data: deletedB } = await userB.client
+				.from('song_files')
+				.delete()
+				.eq('id', memberRow!.id)
+				.select('id');
+			expect(deletedB ?? []).toHaveLength(1);
+			const { data: removedB } = await userB.client.storage.from('song-files').remove([memberPath]);
+			expect(removedB ?? []).toHaveLength(1);
+
+			// A's row and object are both still there
+			const { data: stillThere } = await adminClient
+				.from('song_files')
+				.select('label')
+				.eq('id', fileRow.id)
+				.single();
+			expect(stillThere?.label).toBe('RLS API Chart');
+			const { data: objects } = await adminClient.storage
+				.from('song-files')
+				.list(`songs/${songA.id}`);
+			expect((objects ?? []).map((o) => `songs/${songA.id}/${o.name}`)).toContain(storagePath);
 
 			// Sanity: the owner can sign their own path
 			const { data: ownerSigned, error: ownerSignError } = await userA.client.storage
@@ -506,8 +582,11 @@ test.describe('API-level RLS write isolation', () => {
 				.eq('user_id', userB.id);
 			await adminClient.from('band_songs').delete().eq('band_id', bandA.id).eq('song_id', songA.id);
 			if (fileRow) await safeDelete('song_files', fileRow.id);
+			if (memberRowId) await safeDelete('song_files', memberRowId);
 			try {
-				await adminClient.storage.from('song-files').remove([storagePath]);
+				await adminClient.storage
+					.from('song-files')
+					.remove(memberPath ? [storagePath, memberPath] : [storagePath]);
 			} catch (e) {
 				console.warn('Cleanup warning [song-files storage]:', e);
 			}
