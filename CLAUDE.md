@@ -22,6 +22,8 @@ pnpm format              # Prettier write
 pnpm test                # Playwright E2E suite (requires .env.test — see below)
 pnpm test:ui             # Playwright UI mode
 pnpm test:cleanup        # Delete stale e2e-* test users from Supabase
+pnpm check:releases      # Release notes in order and matching package.json (CI runs it)
+pnpm release             # Tag the newest release vX.Y.Z on main, and print the push command
 
 npx playwright test tests/songs.spec.ts        # single spec file
 npx playwright test -g "creates a setlist"     # single test by title
@@ -100,6 +102,14 @@ Tests run against a **real Supabase instance** (no mocks) and mutate live data. 
 - **Band nav** (`src/lib/components/bands/BandNav.svelte`): Dashboard, Songs, Setlists, Demos, Calendar, Notifications, Settings (Pete's order), each with an icon, the rail's own drawing where the tab is the band's copy of a rail page. **Members live in Settings**, in a section at the top (`/bands/[id]/settings#members`), and Settings' server file holds the invite, remove, transfer and leave actions that `MemberRow` posts to; old `/bands/[id]/members` URLs 301 there.
 - Components organized by domain: `src/lib/components/{bands,calendar,dashboard,ideas,landing,layout,practice,rehearse,rig,setlists,songs,tour,tracks,ui}/`.
 - Prettier: tabs, single quotes, 100-char width, no trailing commas, Tailwind class sorting.
+
+### Releases
+
+- **Versions and their notes live in `src/lib/releases.ts`**, newest first. The What's new page (`/whats-new`) draws them, and the newest is the version the app says it's on (Settings, the rail's tooltip). `package.json`'s version must be the newest entry's: `pnpm check:releases`, in CI, fails otherwise, and on a list out of order, a version twice, or a release that says nothing. The file is plain data with no imports, because `scripts/release.mjs` loads it straight into Node.
+- **Numbering** (set up 2026-12-09): a patch only fixes things, a minor adds something, a major changes what Setlist is (2.0 was Practice). Everything before 2.8.0 was written up afterwards from git: 1.0 to 1.3 are the GSD milestones (whose old tags are `v1.0` and `v1.2`), and each deploy from 2.0 on is a minor. Tags are `vX.Y.Z` from 2.8.0.
+- **Shipping:** a push to main is a deploy, so a push that changes what people see is a release. Add it at the top of `releases.ts` with the day it goes live and bump `package.json` in the same commit; until its tag exists, the top release can still take more. Then `pnpm release` (it refuses off main, with uncommitted work, or if the tag exists) and `git push origin main vX.Y.Z`. A push nobody would notice (tests, refactors, docs) needs no release.
+- **Write for the band, not for us:** what they can do now, in their words. No table names, refactors or internals; a security fix says in plain words what was exposed. Groups are New, Improved, Fixed, in that order.
+- **The dot:** `src/lib/stores/whatsNew.svelte.ts` keeps the last version whose notes were opened, per browser (`whats-new:seen:v1`, no migration). The rail's What's new and, on a phone, the Settings tab show a dot until the newest is opened, and the page tags what came out since as "New to you". A browser that has never opened the notes gets the dot but no tags, since everything would be new. Tests: `tests/whats-new.spec.ts`, which reads the real list, so a release needs no edit there.
 
 ### Test infrastructure (`tests/`)
 

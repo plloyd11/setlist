@@ -12,6 +12,8 @@
 	} from '#lib/stores/sidebar.svelte.js';
 	import { startTour } from '#lib/stores/tour.svelte.js';
 	import { badgeText, notifications } from '#lib/stores/notifications.svelte.js';
+	import { whatsNew } from '#lib/stores/whatsNew.svelte.js';
+	import { CURRENT_RELEASE } from '#lib/utils/releases.js';
 
 	interface Props {
 		user: { email?: string; user_metadata?: { full_name?: string; avatar_url?: string } } | null;
@@ -262,7 +264,7 @@ right when hover-expanded. In pinned-expanded mode the spacer widens so content 
 			{/each}
 		</nav>
 
-		<!-- Bottom section: user info, theme toggle, tour replay, sidebar control -->
+		<!-- Bottom section: user info, theme toggle, release notes, tour replay, sidebar control -->
 		<div class="shrink-0 border-t border-surface-200 px-2 py-2 dark:border-surface-800">
 			{#if user}
 				<div class="flex h-10 items-center">
@@ -285,6 +287,43 @@ right when hover-expanded. In pinned-expanded mode the spacer widens so content 
 				</div>
 			{/if}
 			<ThemeToggle showLabel />
+			<!-- The release notes: a dot until this browser has opened the newest one -->
+			<a
+				href="/whats-new"
+				aria-current={page.url.pathname === '/whats-new' ? 'page' : undefined}
+				title="What's new in {CURRENT_RELEASE.version}"
+				class="focus-live flex h-10 w-full items-center rounded-lg text-sm transition-colors
+					{page.url.pathname === '/whats-new'
+					? 'bg-surface-200/70 font-semibold text-surface-950 dark:bg-surface-800 dark:text-surface-50'
+					: 'font-medium text-surface-600 hover:bg-surface-100 hover:text-accent-600 dark:text-surface-300 dark:hover:bg-surface-800 dark:hover:text-accent-300'}"
+			>
+				<span class="relative flex h-10 w-10 shrink-0 items-center justify-center">
+					<!-- megaphone glyph -->
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						width="20"
+						height="20"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="m3 11 18-5v12L3 14v-3z"></path>
+						<path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>
+					</svg>
+					{#if whatsNew.unseen}
+						<span
+							data-testid="whats-new-dot"
+							aria-hidden="true"
+							class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-accent-500 ring-2 ring-surface-50 dark:ring-surface-900"
+						></span>
+					{/if}
+				</span>
+				<span class="nav-label whitespace-nowrap">What's new</span>
+				{#if whatsNew.unseen}<span class="sr-only">, new release</span>{/if}
+			</a>
 			<button
 				onclick={startTour}
 				title="Take the tour"

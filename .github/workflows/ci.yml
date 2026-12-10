@@ -34,6 +34,9 @@ jobs:
       - name: Lint (prettier)
         run: pnpm lint
 
+      - name: Release notes match package.json
+        run: pnpm check:releases
+
       - name: Build
         run: pnpm build
 

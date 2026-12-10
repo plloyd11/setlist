@@ -6,6 +6,8 @@
 	import LogoUpload from '#lib/components/ui/LogoUpload.svelte';
 	import { secondaryButton } from '#lib/components/practice/practiceStyles.js';
 	import { startTour } from '#lib/stores/tour.svelte.js';
+	import { whatsNew } from '#lib/stores/whatsNew.svelte.js';
+	import { CURRENT_RELEASE, formatReleaseDate } from '#lib/utils/releases.js';
 
 	let { data } = $props();
 	let signingOut = $state(false);
@@ -162,4 +164,25 @@
 		</p>
 		<button type="button" class={secondaryButton} onclick={startTour}>Take the tour</button>
 	</div>
+
+	<!-- The rail's What's new doesn't exist on a phone, so the notes are reached from here too -->
+	<p
+		class="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-surface-500 dark:text-surface-300"
+	>
+		<span>
+			Setlist {CURRENT_RELEASE.version}, out {formatReleaseDate(CURRENT_RELEASE.date)}.
+			<a
+				href="/whats-new"
+				class="focus-live hit-44 rounded font-medium text-accent-600 hover:underline dark:text-accent-300"
+				>See what's new</a
+			>
+		</span>
+		{#if whatsNew.unseen}
+			<span
+				class="inline-flex items-center rounded-full border border-accent-500/40 px-2 py-0.5 text-xs font-medium text-accent-700 dark:border-accent-400/40 dark:text-accent-300"
+			>
+				New
+			</span>
+		{/if}
+	</p>
 </div>

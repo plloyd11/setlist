@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { badgeText, notifications } from '#lib/stores/notifications.svelte.js';
+	import { whatsNew } from '#lib/stores/whatsNew.svelte.js';
 
 	const navItems = [
 		{
@@ -84,9 +85,18 @@
 						{badgeText(notifications.total)}<span class="sr-only"> unread</span>
 					</span>
 				{/if}
+				<!-- A phone has no rail, so a new release's dot goes where its notes are linked from -->
+				{#if item.href === '/settings' && whatsNew.unseen}
+					<span
+						aria-hidden="true"
+						class="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-accent-500 ring-2 ring-surface-50 dark:ring-surface-900"
+					></span>
+				{/if}
 			</span>
 
 			{item.label}
+			{#if item.href === '/settings' && whatsNew.unseen}<span class="sr-only">, new release</span
+				>{/if}
 		</a>
 	{/each}
 </nav>

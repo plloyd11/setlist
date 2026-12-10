@@ -9,6 +9,7 @@
 	import { footswitch } from '#lib/stores/footswitch.svelte.js';
 	import { freePlay } from '#lib/stores/freePlay.svelte.js';
 	import { connectNotifications, refreshNotifications } from '#lib/stores/notifications.svelte.js';
+	import { whatsNew } from '#lib/stores/whatsNew.svelte.js';
 	import { rig } from '#lib/utils/rig.svelte.js';
 	import { createRigCloud } from '#lib/utils/rigCloud.js';
 
@@ -38,6 +39,11 @@
 		freePlay.connect(userId ?? null);
 	});
 
+	// Whether this browser has read the newest release's notes, for the dot by What's new
+	$effect(() => {
+		whatsNew.connect();
+	});
+
 	// A phone on a music stand needs every pixel; the shed screen has a Back link
 	let immersive = $derived(
 		page.route.id === '/(app)/songs/[id]/practice' ||
@@ -64,7 +70,12 @@
 	/>
 </svelte:head>
 
-<svelte:window onstorage={(event) => freePlay.sync(event.key)} />
+<svelte:window
+	onstorage={(event) => {
+		freePlay.sync(event.key);
+		whatsNew.sync(event.key);
+	}}
+/>
 
 <svelte:document
 	onvisibilitychange={() => {
