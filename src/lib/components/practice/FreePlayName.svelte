@@ -16,7 +16,8 @@
 		link = $bindable(),
 		name = 'What you worked on',
 		compact = false,
-		searchFirst = false
+		searchFirst = false,
+		kinds = ['song', 'skill']
 	}: {
 		label: string;
 		link: FreeLink | null;
@@ -26,6 +27,8 @@
 		compact?: boolean;
 		/** Open as a search, for when it was reached by asking to link */
 		searchFirst?: boolean;
+		/** What it can be linked to. None, and it's a name only. */
+		kinds?: FreeLink['kind'][];
 	} = $props();
 
 	const uid = $props.id();
@@ -42,9 +45,25 @@
 	let dismissed = $state(false);
 	let input = $state<HTMLInputElement | null>(null);
 
-	let query = $derived(searching ? search.trim().toLowerCase() : mentionQuery(label));
+	let linkable = $derived(kinds.length > 0);
+	// What can be linked, in the words it's offered in
+	let noun = $derived(
+		kinds.length > 1 ? 'song or technique' : kinds[0] === 'skill' ? 'technique' : 'song'
+	);
+	let nouns = $derived(
+		kinds.length > 1 ? 'songs and techniques' : kinds[0] === 'skill' ? 'techniques' : 'songs'
+	);
+	let offered = $derived(links ? links.filter((each) => kinds.includes(each.kind)) : null);
+	let query = $derived(
+		!linkable ? null : searching ? search.trim().toLowerCase() : mentionQuery(label)
+	);
 	let open = $derived(query !== null && !dismissed);
-	let options = $derived(open && links ? matchLinks(links, query ?? '') : []);
+	let options = $derived(open && offered ? matchLinks(offered, query ?? '') : []);
+
+	// A link of a kind that's no longer offered (the type changed) comes off
+	$effect(() => {
+		if (link && !kinds.includes(link.kind)) link = null;
+	});
 
 	onMount(() => {
 		if (searchFirst && !link) void startSearch();
@@ -75,7 +94,7 @@
 		else label = value;
 		dismissed = false;
 		active = 0;
-		if (searching || mentionQuery(value) !== null) void load();
+		if (linkable && (searching || mentionQuery(value) !== null)) void load();
 	}
 
 	async function startSearch() {
@@ -192,8 +211,8 @@
 				aria-expanded={open && options.length > 0}
 				aria-controls="{uid}-list"
 				aria-activedescendant={options.length > 0 ? `${uid}-option-${active}` : undefined}
-				aria-describedby={compact ? undefined : `${uid}-hint`}
-				placeholder={searching ? 'Search songs and techniques' : undefined}
+				aria-describedby={compact || !linkable ? undefined : `${uid}-hint`}
+				placeholder={searching ? `Search ${nouns}` : undefined}
 				value={searching ? search : label}
 				oninput={(event) => typed(event.currentTarget.value)}
 				onkeydown={keys}
@@ -206,32 +225,34 @@
 					: field}"
 			/>
 			<!-- Holding the focus in the field keeps its blur from ending the search first -->
-			<button
-				type="button"
-				onmousedown={(event) => event.preventDefault()}
-				onclick={() => (searching ? stopSearch() : startSearch())}
-				aria-label={searching ? 'Back to the name' : 'Link to a song or technique'}
-				class="focus-live inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-surface-300 px-2.5 text-sm font-medium text-surface-700 transition-colors duration-150 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700 {compact
-					? 'h-9'
-					: 'min-h-11'}"
-			>
-				{#if searching}
-					<!-- Not "Cancel": the form this sits in has one of its own -->
-					Back
-				{:else}
-					<svg viewBox="0 0 16 16" class="h-3.5 w-3.5" fill="none" aria-hidden="true">
-						<path d={linkIcon} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-					</svg>
-					Link
-				{/if}
-			</button>
+			{#if linkable}
+				<button
+					type="button"
+					onmousedown={(event) => event.preventDefault()}
+					onclick={() => (searching ? stopSearch() : startSearch())}
+					aria-label={searching ? 'Back to the name' : `Link to a ${noun}`}
+					class="focus-live inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-surface-300 px-2.5 text-sm font-medium text-surface-700 transition-colors duration-150 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700 {compact
+						? 'h-9'
+						: 'min-h-11'}"
+				>
+					{#if searching}
+						<!-- Not "Cancel": the form this sits in has one of its own -->
+						Back
+					{:else}
+						<svg viewBox="0 0 16 16" class="h-3.5 w-3.5" fill="none" aria-hidden="true">
+							<path d={linkIcon} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+						</svg>
+						Link
+					{/if}
+				</button>
+			{/if}
 		</div>
 		{#if open}
 			<div
 				class="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-200 bg-surface-50 shadow-lg dark:border-surface-600 dark:bg-surface-800"
 			>
 				{#if options.length > 0}
-					<ul id="{uid}-list" role="listbox" aria-label="Songs and techniques">
+					<ul id="{uid}-list" role="listbox" aria-label={nouns[0].toUpperCase() + nouns.slice(1)}>
 						{#each options as option, i (option.kind + option.id)}
 							<!-- Reached with the arrow keys from the field, which keeps the focus -->
 							<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -259,20 +280,20 @@
 					<p role="status" class="px-3 py-2.5 text-sm text-surface-500 dark:text-surface-300">
 						{#if failed}
 							Could not load your songs. Type a name instead.
-						{:else if !links}
+						{:else if !offered}
 							Loading…
-						{:else if links.length === 0}
-							No songs or techniques yet.
+						{:else if offered.length === 0}
+							No {nouns} yet.
 						{:else}
-							No song or technique by that name.
+							No {noun} by that name.
 						{/if}
 					</p>
 				{/if}
 			</div>
 		{/if}
-		{#if !compact}
+		{#if !compact && linkable}
 			<p id="{uid}-hint" class="mt-1 text-xs text-surface-500 dark:text-surface-300">
-				Link it to a song or technique and the time counts there. Typing @ works too.
+				Link it to a {noun} and the time counts there. Typing @ works too.
 			</p>
 		{/if}
 	</div>

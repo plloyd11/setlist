@@ -30,7 +30,7 @@
 		loading = false
 	}: {
 		log: LogSummary;
-		/** One kind on its own, across the board and everything under it. Null is all three. */
+		/** One kind on its own, across the board and everything under it. Null is all of them. */
 		kind?: LogKind | null;
 		/** Another period is on its way: the frame holds, dimmed, until it lands */
 		loading?: boolean;
@@ -291,9 +291,9 @@
 			{/if}
 		</div>
 		<!-- The legend is the filter: press a type to see it on its own -->
-		<!-- Three across needs the board's own width, not the window's: beside the rail on
+		<!-- Four across needs the board's own width, not the window's: beside the rail on
 		     a tablet the board is no wider than a phone -->
-		<div class="mt-3 grid gap-2 @xl:grid-cols-3">
+		<div class="mt-3 grid gap-2 @md:grid-cols-2 @4xl:grid-cols-4">
 			{#each LOG_KINDS as k (k)}
 				<button
 					type="button"

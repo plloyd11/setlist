@@ -7,6 +7,7 @@
 
 	let {
 		versionId,
+		riffId = null,
 		currentTime,
 		replyTo = null,
 		members = [],
@@ -14,6 +15,8 @@
 		onposted
 	}: {
 		versionId: string;
+		/** A riff from the deck is playing: the comment is on it, not on the version */
+		riffId?: string | null;
 		currentTime: number;
 		/** Bandmates who can be tagged with an @: everyone but the one writing */
 		members?: Taggable[];
@@ -112,7 +115,9 @@
 				pinnedAt = null;
 				userUnpinned = false;
 				onposted?.();
-				await update({ reset: true });
+				// Stay on the version or riff being listened to: Kit would otherwise land on
+				// the action's URL, which carries none of the page's query
+				await update({ reset: true, navigate: false });
 			} else if (result.type === 'failure') {
 				error = String((result.data as { error?: string })?.error ?? 'Failed to post comment');
 			}
@@ -120,7 +125,11 @@
 	}}
 	class="space-y-2"
 >
-	<input type="hidden" name="version_id" value={versionId} />
+	{#if riffId}
+		<input type="hidden" name="riff_id" value={riffId} />
+	{:else}
+		<input type="hidden" name="version_id" value={versionId} />
+	{/if}
 	{#if replyTo}
 		<input type="hidden" name="parent_id" value={replyTo.id} />
 		<div

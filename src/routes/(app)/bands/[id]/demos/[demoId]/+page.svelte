@@ -3,6 +3,11 @@
 	import { formatDuration } from '#lib/utils/duration.js';
 	import Digits from '#lib/components/ui/Digits.svelte';
 	import { untrack } from 'svelte';
+	import LiveWaveform from '#lib/components/ideas/LiveWaveform.svelte';
+	import RecorderPanel from '#lib/components/ideas/RecorderPanel.svelte';
+	import TakeEditor from '#lib/components/ideas/TakeEditor.svelte';
+	import { recorder } from '#lib/utils/recorder.svelte.js';
+	import type { Take } from '#lib/utils/takes.js';
 	import { enhance } from '$app/forms';
 	import { goto, refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -11,6 +16,8 @@
 	import WaveformPlayer from '#lib/components/tracks/WaveformPlayer.svelte';
 	import VersionSwitcher from '#lib/components/tracks/VersionSwitcher.svelte';
 	import TrackUploadForm from '#lib/components/tracks/TrackUploadForm.svelte';
+	import RiffDeck, { type DeckCard } from '#lib/components/tracks/RiffDeck.svelte';
+	import { focusAndSelect } from '#lib/components/rig/rigNames.js';
 	import CommentForm from '#lib/components/tracks/CommentForm.svelte';
 	import CommentList, { type EnrichedComment } from '#lib/components/tracks/CommentList.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
@@ -48,26 +55,34 @@
 		commentList.scrollToComment(wanted);
 	});
 
+	// What's in the console: a riff picked from the deck, or the version
+	let riff = $derived(data.selectedRiff);
+	let onAir = $derived(data.selectedRiff ?? data.selectedVersion);
+
 	// Every load mints a new signed URL for the same file, and any comment action
 	// reruns the load. WaveformPlayer rebuilds itself when its URL changes, so give
 	// it a source that only changes when the audio really should: a different
-	// version, or a fresh link after a playback error.
+	// version or riff, or a fresh link after a playback error.
 	function playerSource() {
+		const item = data.selectedRiff ?? data.selectedVersion;
 		return {
-			versionId: data.selectedVersion.id,
+			itemId: item.id,
 			url: data.signedUrl,
-			peaks: data.selectedVersion.waveform_peaks,
-			duration: data.selectedVersion.duration_seconds
+			peaks: item.waveform_peaks,
+			duration: item.duration_seconds
 		};
 	}
 	// svelte-ignore state_referenced_locally
 	let source = $state.raw(playerSource());
 	let wantFreshUrl = false;
+	let carryOn = false;
 
 	$effect.pre(() => {
 		const next = playerSource();
 		untrack(() => {
-			if (next.versionId !== source.versionId || wantFreshUrl) {
+			if (next.itemId !== source.itemId || wantFreshUrl) {
+				// Flipping the deck while it plays carries on playing the next card
+				carryOn = playing && next.itemId !== source.itemId;
 				source = next;
 				wantFreshUrl = false;
 				// A new player is on its way: this page's transport waits for it
@@ -82,7 +97,7 @@
 	let playerReady = $state(false);
 	let playing = $state(false);
 	let measuredLength = $state(0);
-	let length = $derived(data.selectedVersion.duration_seconds ?? measuredLength);
+	let length = $derived(onAir.duration_seconds ?? measuredLength);
 
 	const stepButton =
 		'focus-live flex h-10 w-10 items-center justify-center rounded-lg border border-surface-300 text-surface-700 transition-colors duration-150 hover:bg-surface-100 disabled:opacity-40 disabled:hover:bg-transparent dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700';
@@ -90,6 +105,14 @@
 	const shortDate = (iso: string) =>
 		new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 	let showVersionForm = $state(false);
+	let showRiffForm = $state(false);
+	/** Add a riff by recording one here, or by picking a file */
+	let riffBy = $state<'record' | 'upload'>('record');
+	/** The take recorded in Add a riff, being trimmed and named before it goes up */
+	let riffTake = $state<Take | null>(null);
+	let seenKept = untrack(() => recorder.kept);
+	let renaming = $state(false);
+	let riffName = $state('');
 	let currentTime = $state(0);
 	let replyTo = $state<EnrichedComment | null>(null);
 
@@ -101,19 +124,46 @@
 	let deleteCommentInput: HTMLInputElement;
 	let deleteTrackForm: HTMLFormElement;
 
-	let uploaderProfile = $derived(
-		data.selectedVersion.uploaded_by
-			? (data.profiles[data.selectedVersion.uploaded_by] ?? null)
-			: null
-	);
+	let uploaderProfile = $derived.by(() => {
+		const by = riff ? riff.recorded_by : data.selectedVersion.uploaded_by;
+		return by ? (data.profiles[by] ?? null) : null;
+	});
 	let uploadedLabel = $derived(
-		new Date(data.selectedVersion.created_at).toLocaleDateString(undefined, {
+		new Date(onAir.created_at).toLocaleDateString(undefined, {
 			month: 'short',
 			day: 'numeric',
 			year: 'numeric'
 		})
 	);
 	let canDeleteTrack = $derived(data.currentUserId === data.track.created_by || data.isOwner);
+	// A riff is its player's to rename or remove, and the band owner's
+	let canEditRiff = $derived(!!riff && (riff.recorded_by === data.currentUserId || data.isOwner));
+
+	// The deck: the demo as it's being listened to, then the riffs as they were added
+	let deck = $derived<DeckCard[]>([
+		{
+			id: data.selectedVersion.id,
+			href: `?version=${data.selectedVersion.version_number}`,
+			kicker: `Demo · v${data.selectedVersion.version_number}`,
+			name: data.track.title,
+			by: memberName(
+				data.selectedVersion.uploaded_by ? data.profiles[data.selectedVersion.uploaded_by] : null
+			),
+			seconds: data.selectedVersion.duration_seconds,
+			peaks: data.demoCardPeaks,
+			comments: data.commentCounts[data.selectedVersion.id] ?? 0
+		},
+		...data.riffs.map((each, i) => ({
+			id: each.id,
+			href: `?riff=${each.id}`,
+			kicker: `Riff ${i + 1}`,
+			name: each.name,
+			by: memberName(each.recorded_by ? data.profiles[each.recorded_by] : null),
+			seconds: each.duration_seconds,
+			peaks: each.waveform_peaks,
+			comments: data.commentCounts[each.id] ?? 0
+		}))
+	]);
 	let isLatestVersion = $derived(
 		data.selectedVersion.version_number === Math.max(...data.versions.map((v) => v.version_number))
 	);
@@ -165,10 +215,89 @@
 		player?.playPause();
 	}
 
-	function handleVersionUploaded(result: { versionNumber: number }) {
+	function handleVersionUploaded(result: { versionNumber?: number }) {
 		showVersionForm = false;
 		toast.show(`Version ${result.versionNumber} uploaded`, { variant: 'success' });
 		goto(`?version=${result.versionNumber}`, { reset: false, refreshAll: true });
+	}
+
+	function handleRiffAdded(result: { riffId?: string }) {
+		showRiffForm = false;
+		toast.show('Riff added', { variant: 'success' });
+		goto(result.riffId ? `?riff=${result.riffId}` : '?', { reset: false, refreshAll: true });
+	}
+
+	function openRiffForm() {
+		showVersionForm = false;
+		showRiffForm = true;
+	}
+
+	// A take kept while Add a riff is open is the one to add. One kept before it
+	// opened (on Ideas, or the Rig page) isn't.
+	$effect(() => {
+		const kept = recorder.kept;
+		untrack(() => {
+			if (kept === seenKept) return;
+			seenKept = kept;
+			if (showRiffForm && recorder.last?.owner === data.currentUserId) riffTake = recorder.last;
+		});
+	});
+
+	function handleTakeAdded(take: Take) {
+		const sent = take.sent.at(-1);
+		riffTake = null;
+		handleRiffAdded({ riffId: sent?.riffId });
+	}
+
+	function startRenameRiff() {
+		if (!riff) return;
+		riffName = riff.name;
+		renaming = true;
+	}
+
+	async function renameRiff() {
+		if (!renaming || !riff) return;
+		renaming = false;
+		const name = riffName.trim();
+		if (!name || name === riff.name) return;
+		const body = new FormData();
+		body.set('riff_id', riff.id);
+		body.set('name', name);
+		const response = await fetch('?/renameRiff', {
+			method: 'POST',
+			body
+		}).catch(() => null);
+		if (!response?.ok) {
+			toast.show('Could not rename that riff', { variant: 'error' });
+			return;
+		}
+		await refreshAll();
+	}
+
+	async function removeRiff() {
+		if (!riff) return;
+		const gone = riff;
+		const confirmed = await confirmDialog.confirm(
+			`Remove ${gone.name}?`,
+			'The riff and what was said about it are deleted for the whole band.',
+			{ confirmLabel: 'Remove' }
+		);
+		if (!confirmed) return;
+		const body = new FormData();
+		body.set('riff_id', gone.id);
+		const response = await fetch('?/deleteRiff', {
+			method: 'POST',
+			body
+		}).catch(() => null);
+		if (!response?.ok) {
+			toast.show('Could not remove that riff', { variant: 'error' });
+			return;
+		}
+		toast.show(`Removed ${gone.name}`, { variant: 'success' });
+		await goto(`?version=${data.selectedVersion.version_number}`, {
+			reset: false,
+			refreshAll: true
+		});
 	}
 
 	// Reactions change on the spot and are written behind: a tap that waited on the
@@ -237,17 +366,17 @@
 	let failedVersionId = $state<string | null>(null);
 
 	function handlePlayerError() {
-		if (retriedVersionId !== data.selectedVersion.id) {
-			retriedVersionId = data.selectedVersion.id;
+		if (retriedVersionId !== onAir.id) {
+			retriedVersionId = onAir.id;
 			toast.show('Playback session expired. Reloading.', { variant: 'error' });
 			wantFreshUrl = true;
 			refreshAll();
 		} else {
-			failedVersionId = data.selectedVersion.id;
+			failedVersionId = onAir.id;
 		}
 	}
 
-	let audioFailed = $derived(failedVersionId === data.selectedVersion.id);
+	let audioFailed = $derived(failedVersionId === onAir.id);
 </script>
 
 <svelte:head>
@@ -287,7 +416,17 @@
 				</div>
 			{/if}
 			<button
-				onclick={() => (showVersionForm = !showVersionForm)}
+				onclick={() => (showRiffForm ? (showRiffForm = false) : openRiffForm())}
+				aria-expanded={showRiffForm}
+				class="rounded-lg border border-accent-300 bg-accent-100 px-3 py-1.5 text-sm font-semibold text-accent-800 hover:bg-accent-200 dark:border-accent-600 dark:bg-accent-800/50 dark:text-accent-200 dark:hover:bg-accent-800"
+			>
+				+ Riff
+			</button>
+			<button
+				onclick={() => {
+					showRiffForm = false;
+					showVersionForm = !showVersionForm;
+				}}
 				class="rounded-lg bg-accent-500 px-3 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-accent-600"
 			>
 				+ Version
@@ -317,7 +456,105 @@
 		</div>
 	{/if}
 
-	{#if !isLatestVersion}
+	{#if showRiffForm}
+		<section
+			aria-label="Add a riff"
+			class="mt-4 rounded-xl border border-surface-200 bg-surface-50 p-4 md:p-5 dark:border-surface-700 dark:bg-surface-800"
+			data-testid="add-riff"
+		>
+			<div class="flex flex-wrap items-start justify-between gap-3">
+				<p class="max-w-prose text-sm text-surface-600 dark:text-surface-300">
+					A riff sits beside the demo, not in place of it: a chorus idea, another intro, an answer
+					to someone else's. Everyone in the band hears it and can comment.
+				</p>
+				<div
+					role="group"
+					aria-label="Add a riff by"
+					class="grid grid-cols-2 gap-0.5 rounded-lg border border-surface-300 p-0.5 dark:border-surface-600"
+				>
+					{#each [{ value: 'record', label: 'Record' }, { value: 'upload', label: 'Upload a file' }] as const as each (each.value)}
+						<button
+							type="button"
+							aria-pressed={riffBy === each.value}
+							disabled={recorder.phase !== 'idle'}
+							onclick={() => (riffBy = each.value)}
+							class="focus-live min-h-10 rounded-md px-3 text-sm font-medium transition-colors duration-150 {riffBy ===
+							each.value
+								? 'bg-accent-500 text-white shadow-sm'
+								: 'text-surface-600 hover:bg-surface-100 dark:text-surface-300 dark:hover:bg-surface-700'}"
+						>
+							{each.label}
+						</button>
+					{/each}
+				</div>
+			</div>
+
+			{#if riffBy === 'record'}
+				<div
+					class="mt-4 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start"
+				>
+					<section aria-label="Recorder">
+						<RecorderPanel owner={data.currentUserId} />
+					</section>
+					<div class="min-w-0">
+						{#if recorder.phase !== 'idle'}
+							<p class="text-sm font-medium text-surface-900 dark:text-surface-100">
+								{recorder.recording ? 'Recording' : 'Keeping…'}
+							</p>
+							<div class="mt-2">
+								<LiveWaveform />
+							</div>
+						{:else if riffTake}
+							<div
+								class="rounded-xl border border-surface-200 dark:border-surface-700"
+								data-testid="riff-take"
+							>
+								<p class="px-4 pt-3 font-medium text-surface-900 dark:text-surface-100">
+									{riffTake.name}
+								</p>
+								{#key riffTake.id}
+									<TakeEditor
+										take={riffTake}
+										bands={[{ id: bandId, name: data.band.name }]}
+										supabase={data.supabase}
+										target={{
+											bandId,
+											bandName: data.band.name,
+											trackId: data.track.id,
+											title: data.track.title
+										}}
+										onchange={(take) => (riffTake = take)}
+										onsent={handleTakeAdded}
+									/>
+								{/key}
+							</div>
+						{:else}
+							<p class="max-w-prose text-sm text-surface-600 dark:text-surface-300">
+								Hit Record and play it. You can crop it and name it before it goes up, and it's kept
+								in Ideas on this device too.
+							</p>
+						{/if}
+					</div>
+				</div>
+			{:else}
+				<div class="mt-4">
+					<TrackUploadForm
+						{bandId}
+						trackId={data.track.id}
+						riff
+						supabase={data.supabase}
+						action="?/addRiff"
+						onsuccess={handleRiffAdded}
+						oncancel={() => (showRiffForm = false)}
+					/>
+				</div>
+			{/if}
+		</section>
+	{/if}
+
+	<RiffDeck cards={deck} selectedId={onAir.id} {playing} onadd={openRiffForm} />
+
+	{#if !riff && !isLatestVersion}
 		<p
 			class="mt-4 rounded-lg bg-surface-100 px-3 py-2 text-sm text-surface-600 dark:bg-surface-800 dark:text-surface-300"
 		>
@@ -339,7 +576,7 @@
 			{#if source.url && !audioFailed}
 				<!-- Room under the waveform for the comment markers that hang below it -->
 				<div class="px-4 pt-4 pb-6">
-					{#key source.versionId}
+					{#key source.itemId}
 						<WaveformPlayer
 							bind:this={player}
 							url={source.url}
@@ -356,6 +593,10 @@
 							onready={() => {
 								playerReady = true;
 								measuredLength = player?.getDuration() ?? 0;
+								if (carryOn) {
+									carryOn = false;
+									player?.playPause();
+								}
 							}}
 							onplaystatechange={(now) => (playing = now)}
 						/>
@@ -464,21 +705,70 @@
 						</div>
 					{/if}
 
-					<p
-						class="ml-auto min-w-0 text-right text-xs text-balance text-surface-500 dark:text-surface-300"
-					>
-						<span
-							class="mr-1 rounded-full bg-accent-100 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-400"
-							>v{data.selectedVersion.version_number}</span
+					{#if riff}
+						<div
+							class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right text-xs text-surface-500 dark:text-surface-300"
+							data-testid="on-air"
 						>
-						{data.selectedVersion.file_name}
-						&middot; uploaded by {memberName(uploaderProfile)}
-						&middot; {uploadedLabel}
-					</p>
+							<span
+								class="rounded-full bg-accent-100 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-400"
+								>Riff</span
+							>
+							{#if renaming}
+								<input
+									type="text"
+									maxlength="80"
+									aria-label="Name for {riff.name}"
+									bind:value={riffName}
+									use:focusAndSelect
+									onblur={renameRiff}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') void renameRiff();
+										if (e.key === 'Escape') renaming = false;
+									}}
+									class="focus-live min-h-8 w-48 rounded-md border border-surface-300 bg-surface-50 px-2 text-sm text-surface-900 dark:border-surface-600 dark:bg-surface-900 dark:text-surface-100"
+								/>
+							{:else}
+								<span class="font-medium text-surface-700 dark:text-surface-200">{riff.name}</span>
+							{/if}
+							<span>&middot; played by {memberName(uploaderProfile)} &middot; {uploadedLabel}</span>
+							{#if canEditRiff && !renaming}
+								<button
+									type="button"
+									onclick={startRenameRiff}
+									class="focus-live rounded px-1.5 py-0.5 font-medium text-accent-700 hover:bg-surface-100 dark:text-accent-300 dark:hover:bg-surface-700"
+									aria-label="Rename {riff.name}"
+								>
+									Rename
+								</button>
+								<button
+									type="button"
+									onclick={removeRiff}
+									class="focus-live rounded px-1.5 py-0.5 font-medium text-danger-600 hover:bg-danger-50 dark:text-danger-300 dark:hover:bg-danger-900/20"
+									aria-label="Remove {riff.name}"
+								>
+									Remove
+								</button>
+							{/if}
+						</div>
+					{:else}
+						<p
+							class="ml-auto min-w-0 text-right text-xs text-balance text-surface-500 dark:text-surface-300"
+							data-testid="on-air"
+						>
+							<span
+								class="mr-1 rounded-full bg-accent-100 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-400"
+								>v{data.selectedVersion.version_number}</span
+							>
+							{data.selectedVersion.file_name}
+							&middot; uploaded by {memberName(uploaderProfile)}
+							&middot; {uploadedLabel}
+						</p>
+					{/if}
 				</div>
 			{:else}
 				<p class="p-6 text-center text-sm text-surface-500 dark:text-surface-300">
-					Could not load audio for this version. Try refreshing the page.
+					Could not load audio for this {riff ? 'riff' : 'version'}. Try refreshing the page.
 				</p>
 			{/if}
 		</section>
@@ -503,18 +793,26 @@
 					</span>
 				{/if}
 			</div>
+			{#if riff}
+				<p class="mt-1 text-sm text-surface-500 dark:text-surface-300">
+					On {riff.name}
+				</p>
+			{/if}
 			<div class="mt-3">
-				<CommentForm
-					versionId={data.selectedVersion.id}
-					{currentTime}
-					{replyTo}
-					members={taggable}
-					oncancelreply={() => (replyTo = null)}
-					onposted={() => {
-						replyTo = null;
-						toast.show('Comment posted', { variant: 'success' });
-					}}
-				/>
+				{#key onAir.id}
+					<CommentForm
+						versionId={data.selectedVersion.id}
+						riffId={riff?.id ?? null}
+						{currentTime}
+						{replyTo}
+						members={taggable}
+						oncancelreply={() => (replyTo = null)}
+						onposted={() => {
+							replyTo = null;
+							toast.show('Comment posted', { variant: 'success' });
+						}}
+					/>
+				{/key}
 			</div>
 			<div class="mt-4">
 				<CommentList
@@ -546,7 +844,7 @@
 					class="mt-2 divide-y divide-surface-200 overflow-hidden rounded-xl border border-surface-200 bg-surface-50 dark:divide-surface-700 dark:border-surface-700 dark:bg-surface-800"
 				>
 					{#each data.versions as version (version.id)}
-						{@const current = version.id === data.selectedVersion.id}
+						{@const current = !riff && version.id === data.selectedVersion.id}
 						{@const said = data.commentCounts[version.id] ?? 0}
 						<li>
 							<a
@@ -620,7 +918,8 @@
 		return async ({ result, update }) => {
 			if (result.type === 'success') {
 				toast.show('Comment deleted', { variant: 'success' });
-				await update();
+				// Stay on the version or riff that was open
+				await update({ navigate: false });
 			} else if (result.type === 'failure') {
 				toast.show('Failed to delete comment', { variant: 'error' });
 			}

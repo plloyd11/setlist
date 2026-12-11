@@ -51,7 +51,7 @@ export const load: PageServerLoad = async ({
 	const { data: tracksRaw, error: tracksError } = await supabase
 		.from('tracks')
 		.select(
-			'id, folder_id, title, description, created_by, created_at, updated_at, track_versions(version_number, duration_seconds, uploaded_by, created_at, track_comments(count))'
+			'id, folder_id, title, description, created_by, created_at, updated_at, track_versions(version_number, duration_seconds, uploaded_by, created_at, track_comments(count)), track_riffs(id, track_comments(count))'
 		)
 		.eq('band_id', params.id)
 		.order('updated_at', { ascending: false });
@@ -106,9 +106,10 @@ export const load: PageServerLoad = async ({
 				created_at: t.created_at,
 				updated_at: t.updated_at,
 				versionCount: versions.length,
-				// Comments hang off a version, so a demo's count is every version's together
-				commentCount: versions.reduce(
-					(sum, version) => sum + (version.track_comments[0]?.count ?? 0),
+				riffCount: t.track_riffs?.length ?? 0,
+				// Comments hang off a version or a riff, so a demo's count is all of theirs together
+				commentCount: [...versions, ...(t.track_riffs ?? [])].reduce(
+					(sum, each) => sum + (each.track_comments[0]?.count ?? 0),
 					0
 				),
 				latestVersion: latest

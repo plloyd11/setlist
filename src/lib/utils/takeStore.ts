@@ -98,6 +98,31 @@ export async function updateTake(
 	return updated;
 }
 
+/**
+ * A take's audio rewritten, by a crop or by undoing one. What's known about it is
+ * read and written in the same transaction as the audio, so the two can't disagree.
+ */
+export async function replaceTakeAudio(
+	id: string,
+	change: Pick<Take, 'frames' | 'peaks' | 'trim'>,
+	pcm: Int16Array<ArrayBuffer>
+): Promise<Take | null> {
+	const bytes = pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength);
+	let updated: Take | null = null;
+	await transact([TAKES, AUDIO], 'readwrite', (tx) => {
+		const takes = tx.objectStore(TAKES);
+		const request = takes.get(id);
+		request.onsuccess = () => {
+			const take = request.result as Take | undefined;
+			if (!take) return;
+			updated = { ...take, ...change };
+			takes.put(updated);
+			tx.objectStore(AUDIO).put({ id, pcm: bytes } satisfies StoredAudio);
+		};
+	});
+	return updated;
+}
+
 export async function deleteTake(id: string): Promise<void> {
 	await transact([TAKES, AUDIO], 'readwrite', (tx) => {
 		tx.objectStore(TAKES).delete(id);

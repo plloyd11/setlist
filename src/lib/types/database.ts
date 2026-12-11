@@ -190,9 +190,29 @@ export interface TrackVersion {
 	created_at: string;
 }
 
+/**
+ * A riff on a demo: a short idea any member adds beside the versions, which the
+ * demo page deals out as a deck of cards. Its audio is in the `tracks` bucket.
+ */
+export interface TrackRiff {
+	id: string;
+	track_id: string;
+	name: string;
+	storage_path: string;
+	file_name: string;
+	mime_type: string;
+	file_size_bytes: number;
+	duration_seconds: number | null;
+	waveform_peaks: number[] | null;
+	recorded_by: string | null;
+	created_at: string;
+}
+
+/** On a version or on a riff: exactly one of the two is set */
 export interface TrackComment {
 	id: string;
-	version_id: string;
+	version_id: string | null;
+	riff_id: string | null;
 	parent_id: string | null;
 	author_id: string | null;
 	body: string;
@@ -215,7 +235,7 @@ export interface TrackCommentReaction {
 
 export type CommentNotificationKind = 'comment' | 'reply' | 'mention';
 export type EventNotificationKind = 'event_added' | 'event_moved' | 'event_cancelled';
-export type NotificationKind = CommentNotificationKind | EventNotificationKind;
+export type NotificationKind = CommentNotificationKind | EventNotificationKind | 'riff_added';
 
 /** What a calendar notification says about its event, as it stood when it was written */
 export interface EventNotificationDetail {
@@ -233,7 +253,8 @@ export interface EventNotificationDetail {
 /**
  * One per recipient, written by triggers only: `track_comments_notify` for a comment
  * (track and comment set), `band_events_notify` for the calendar (detail set; the
- * event is null once it's called off).
+ * event is null once it's called off), `track_riffs_notify` for a riff added to a
+ * demo (track and riff set, and the riff's name in `detail`).
  */
 export interface Notification {
 	id: string;
@@ -243,7 +264,8 @@ export interface Notification {
 	track_id: string | null;
 	comment_id: string | null;
 	event_id: string | null;
-	detail: EventNotificationDetail | null;
+	riff_id: string | null;
+	detail: EventNotificationDetail | { name: string } | null;
 	kind: NotificationKind;
 	read_at: string | null;
 	created_at: string;
@@ -316,7 +338,8 @@ export interface PracticeSession {
 export interface PracticeSessionItem {
 	id: string;
 	session_id: string;
-	kind: 'song' | 'exercise' | 'skill';
+	/** Songwriting may carry the song being written in `song_id` */
+	kind: 'song' | 'exercise' | 'skill' | 'songwriting';
 	song_id: string | null;
 	exercise_id: string | null;
 	skill_id: string | null;

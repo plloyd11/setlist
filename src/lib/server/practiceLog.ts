@@ -21,7 +21,7 @@ const SESSIONS_SHOWN: Record<LogRange, number> = { week: 200, month: 200, year: 
 
 interface ItemRow {
 	id: string;
-	kind: 'song' | 'exercise' | 'skill';
+	kind: 'song' | 'exercise' | 'skill' | 'songwriting';
 	label: string;
 	practice_seconds: number;
 	run_seconds: number | null;
@@ -45,10 +45,12 @@ export interface PracticeLog extends LogSummary {
 }
 
 /**
- * Warm-up, technique or song. An exercise is a warm-up while it's in the routine;
- * out of it, a technique's drill counts toward technique. Judged as things stand now.
+ * Warm-up, technique, song or songwriting. An exercise is a warm-up while it's in the
+ * routine; out of it, a technique's drill counts toward technique. Judged as things
+ * stand now. Writing is writing, whether or not it names the song being written.
  */
 function typeOf(item: ItemRow): LogKind {
+	if (item.kind === 'songwriting') return 'songwriting';
 	if (item.kind === 'song') return 'song';
 	if (item.kind === 'skill') return 'technique';
 	const exercise = item.exercises;

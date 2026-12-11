@@ -89,8 +89,8 @@
 		>
 			<p class="font-display text-xl text-surface-900 dark:text-surface-100">Nothing yet</p>
 			<p class="mt-1 max-w-prose text-sm text-surface-500 dark:text-surface-300">
-				When a bandmate comments on a demo, replies to you or tags you with an @, or books, moves or
-				calls off something on the calendar, it shows up here.
+				When a bandmate comments on a demo, adds a riff to one, replies to you or tags you with an
+				@, or books, moves or calls off something on the calendar, it shows up here.
 			</p>
 			<div class="mt-4 flex flex-wrap gap-2">
 				<a
@@ -151,6 +151,9 @@
 									<span class="font-semibold">{who}</span>
 									{#if item.type === 'event'}
 										{eventHeadline(item.kind, item.detail)}
+									{:else if item.type === 'riff'}
+										added a riff to
+										<span class="font-semibold">{item.demoTitle}</span>
 									{:else}
 										{DID[item.kind]}
 										<span class="font-semibold">{item.demoTitle}</span>
@@ -167,6 +170,10 @@
 										{details}
 									</span>
 								{/if}
+							{:else if item.type === 'riff'}
+								<span class="mt-0.5 block truncate text-sm text-surface-600 dark:text-surface-300">
+									{item.riffName}
+								</span>
 							{:else}
 								<span class="mt-0.5 line-clamp-2 text-sm text-surface-600 dark:text-surface-300">
 									{#if item.timestampSeconds !== null}

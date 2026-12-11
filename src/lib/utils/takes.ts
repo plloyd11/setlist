@@ -5,6 +5,8 @@
  * about the audio graph or IndexedDB (recorder.svelte.ts, takeStore.ts).
  */
 
+import { peaksOf } from './audio.js';
+
 export type TakeSource = 'rig' | 'mic';
 
 /** Where a take has been sent, so the list can say so and link to it */
@@ -12,6 +14,9 @@ export interface TakeSend {
 	bandId: string;
 	bandName: string;
 	trackId: string;
+	/** Sent as a riff on that demo, not as a demo of its own */
+	riffId?: string;
+	demoTitle?: string;
 	at: number;
 }
 
@@ -28,7 +33,10 @@ export interface Take {
 	sourceLabel: string;
 	/** For drawing the waveform without reading the audio */
 	peaks: number[] | null;
-	/** The part to keep, in seconds. Null keeps all of it. */
+	/**
+	 * The part selected to keep, in seconds, remembered until it's cropped. Older
+	 * takes kept it as a trim for the sent copy; now only a crop changes what's sent.
+	 */
 	trim: TakeRange | null;
 	sent: TakeSend[];
 }
@@ -110,6 +118,31 @@ export function clampTrim(range: TakeRange | null, seconds: number): TakeRange |
 	// Within a hundredth of both ends: that's all of it
 	if (start < 0.01 && seconds - end < 0.01) return null;
 	return { start, end };
+}
+
+/**
+ * A take cut down to `range`: the audio between its ends, brought back up to the
+ * level a take is kept at. Cutting away a loud strum would otherwise leave a quiet
+ * riff. Null when what's left would be shorter than a take can be.
+ */
+export function cropTake(
+	pcm: Int16Array,
+	sampleRate: number,
+	range: TakeRange
+): { pcm: Int16Array<ArrayBuffer>; frames: number; peaks: number[] | null } | null {
+	const from = Math.max(0, Math.min(pcm.length, Math.round(range.start * sampleRate)));
+	const to = Math.max(from, Math.min(pcm.length, Math.round(range.end * sampleRate)));
+	if ((to - from) / sampleRate < MIN_TRIM_SECONDS - 0.001) return null;
+	const samples = new Float32Array(to - from);
+	for (let i = 0; i < samples.length; i++) {
+		const value = pcm[from + i];
+		samples[i] = value < 0 ? value / 0x8000 : value / 0x7fff;
+	}
+	return {
+		pcm: toPcm16(samples, normalizeGain(peakOf(samples))),
+		frames: samples.length,
+		peaks: peaksOf(samples)
+	};
 }
 
 /** Mono 16-bit WAV, of the whole take or the part between `range`'s ends */

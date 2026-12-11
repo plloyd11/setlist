@@ -7,7 +7,9 @@ const MAX_SECONDS = 86_400;
 const MAX_LABEL_LENGTH = 200;
 const MAX_NOTE_LENGTH = 2000;
 
-type Kind = 'song' | 'exercise' | 'skill';
+/** Songwriting may carry the song being written, and still counts as writing, not playing */
+type Kind = 'song' | 'exercise' | 'skill' | 'songwriting';
+const KINDS: readonly string[] = ['song', 'exercise', 'skill', 'songwriting'];
 
 export interface ProgressItem {
 	id: string;
@@ -60,7 +62,7 @@ export function parseProgress(body: unknown): Progress | null {
 		const practice = seconds(raw?.practice_seconds);
 		if (
 			!isUuid(raw?.id) ||
-			!['song', 'exercise', 'skill'].includes(raw?.kind as string) ||
+			!KINDS.includes(raw?.kind as string) ||
 			!label ||
 			label.length > MAX_LABEL_LENGTH ||
 			practice === null
@@ -134,10 +136,10 @@ export async function saveProgress(
 	const items = progress.items.filter(isLogged);
 	if (items.length === 0) return true;
 
-	const refs = (kind: Kind) =>
-		items.filter((i) => i.kind === kind && i.ref_id).map((i) => i.ref_id as string);
+	const refs = (...kinds: Kind[]) =>
+		items.filter((i) => kinds.includes(i.kind) && i.ref_id).map((i) => i.ref_id as string);
 	const [songs, exercises, skills] = await Promise.all([
-		visibleIds(supabase, 'songs', refs('song')),
+		visibleIds(supabase, 'songs', refs('song', 'songwriting')),
 		visibleIds(supabase, 'exercises', refs('exercise')),
 		visibleIds(supabase, 'skills', refs('skill'))
 	]);
@@ -152,7 +154,10 @@ export async function saveProgress(
 			id: item.id,
 			session_id: progress.session.id,
 			kind: item.kind,
-			song_id: item.kind === 'song' && songs.has(item.ref_id ?? '') ? item.ref_id : null,
+			song_id:
+				(item.kind === 'song' || item.kind === 'songwriting') && songs.has(item.ref_id ?? '')
+					? item.ref_id
+					: null,
 			exercise_id:
 				item.kind === 'exercise' && exercises.has(item.ref_id ?? '') ? item.ref_id : null,
 			skill_id: item.kind === 'skill' && skills.has(item.ref_id ?? '') ? item.ref_id : null,
@@ -187,8 +192,9 @@ const LINK_TABLES = { song: 'songs', skill: 'skills' } as const;
  *
  * An item with nothing behind it (free play, a demo, something deleted since) can also
  * be put right: `label-{item id}` renames it, and `link-{item id}` (`song:{id}` or
- * `skill:{id}`) ties it to a song or technique, whose title it then takes. An item that
- * came from a practice screen keeps its name: that's a copy of the title.
+ * `skill:{id}`) ties it to a song or technique, whose title it then takes. Songwriting
+ * tied to a song stays songwriting: it's the song being written. An item that came from
+ * a practice screen keeps its name: that's a copy of the title.
  *
  * RLS keeps it to the caller's own sessions. Returns what changed, or a message to show.
  */
@@ -240,7 +246,12 @@ export async function editSession(
 				.eq('id', refId)
 				.maybeSingle();
 			if (!target) return 'That song or technique is gone. Pick another.';
-			edit.renamed.push({ id: item.id, label: target.title as string, kind, refId });
+			edit.renamed.push({
+				id: item.id,
+				label: target.title as string,
+				kind: item.kind === 'songwriting' && kind === 'song' ? 'songwriting' : kind,
+				refId
+			});
 			continue;
 		}
 
@@ -262,7 +273,7 @@ export async function editSession(
 			.update({
 				label: rename.label,
 				kind: rename.kind,
-				song_id: rename.kind === 'song' ? rename.refId : null,
+				song_id: rename.kind === 'song' || rename.kind === 'songwriting' ? rename.refId : null,
 				skill_id: rename.kind === 'skill' ? rename.refId : null
 			})
 			.eq('id', rename.id)

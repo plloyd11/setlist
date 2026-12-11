@@ -28,11 +28,14 @@ export const secondaryButton =
  * A session heats up as it goes: cold steel, working copper, hot filament. Checked with
  * the dataviz validator against each theme's panel surface. Three coppers failed: hot
  * and mid can't be told apart. Status colors stay out of this, and Limelight means live.
+ * Songwriting sits off the ramp in Ink violet, checked beside the other three.
  */
 export const KIND_TONES = {
 	'warm-up': 'bg-surface-500 text-white dark:bg-surface-300 dark:text-surface-950',
 	technique: 'bg-accent-400 text-surface-950 dark:bg-accent-500 dark:text-white',
-	song: 'bg-accent-600 text-white dark:bg-accent-hot dark:text-surface-950'
+	song: 'bg-accent-600 text-white dark:bg-accent-hot dark:text-surface-950',
+	// Off the heat ramp: writing is its own thing, so it's its own colour
+	songwriting: 'bg-ink-500 text-white dark:bg-ink-300 dark:text-surface-950'
 } as const;
 
 /** A song's status as a solid color, so a strip of them reads like the chips beside it */

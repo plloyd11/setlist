@@ -92,6 +92,8 @@ export const load: PageServerLoad = async ({ cookies, locals: { supabase, safeGe
 		const { data: songWork } = await supabase
 			.from('practice_session_items')
 			.select('song_id, created_at, practice_seconds, run_seconds')
+			// Writing a song isn't practicing it
+			.eq('kind', 'song')
 			.in('song_id', [...gigSongs.keys()])
 			.order('created_at', { ascending: false })
 			.limit(1000);

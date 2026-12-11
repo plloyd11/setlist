@@ -30,6 +30,23 @@ export interface Release {
 
 export const RELEASES: Release[] = [
 	{
+		version: '2.9.0',
+		date: '2026-12-10',
+		title: 'Riffs on every demo, and songwriting time',
+		summary:
+			'Ideas draws your take as you play it and lets you crop it to the good bit. Every demo has a deck of riffs now, so the whole band can throw ideas at a song and flip through them. And writing counts: songwriting is its own kind of practice time.',
+		new: [
+			"A riff deck on every demo. Anyone in the band can add a riff (a chorus idea, another intro, an answer to someone else's) and flip between it and the demo like cards. Each riff has its own comments, and the band hears when one's added.",
+			"Record a riff right on a demo's page, from the rig or a mic, crop it and name it, and it's in the deck.",
+			'Ideas can send a take onto a demo as a riff, as well as up as a new demo.',
+			'Watch the take draw itself while you record, the way a DAW draws a clip.',
+			"Crop a take: drag across the part worth keeping, hear it on a loop, then crop to it. Undo crop puts it back if you change your mind before you're done with it.",
+			'Songwriting is its own kind of practice time. Time on Ideas counts once you hit Record, free play can be marked as songwriting, and the log shows it in a colour of its own.',
+			'Add time by hand on the practice log: a warm-up, a technique, a song or songwriting, on any day up to today, linked to the song or technique it was if you like.'
+		],
+		fixed: ['Commenting on an older version of a demo no longer jumps you back to the latest one.']
+	},
+	{
 		version: '2.8.0',
 		date: '2026-12-09',
 		title: 'Gig prep, a tuner and a footswitch',

@@ -6,6 +6,7 @@
 	import type { Region } from 'wavesurfer.js/plugins/regions';
 	import { formatDuration } from '#lib/utils/duration.js';
 	import { MIN_LOOP_SECONDS, PRE_ROLL_SECONDS } from '#lib/utils/practicePrefs.js';
+	import { themeColor } from '#lib/utils/themeColor.js';
 
 	export interface WaveformMarker {
 		id: string;
@@ -113,11 +114,6 @@
 		if (element && element.readyState >= 1 && element.readyState < 3) {
 			element.currentTime = Math.max(0, Math.min(time, element.duration || time));
 		}
-	}
-
-	function themeColor(name: string, fallback: string): string {
-		const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-		return value || fallback;
 	}
 
 	// Armed loop = live signal (chartreuse, like the playhead cursor); a parked

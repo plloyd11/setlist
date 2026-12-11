@@ -7,6 +7,7 @@
 	import Digits from '#lib/components/ui/Digits.svelte';
 	import FreePlayName from '#lib/components/practice/FreePlayName.svelte';
 	import { amendJournal } from '#lib/components/practice/practiceTracker.svelte.js';
+	import AddTime from '#lib/components/practice/log/AddTime.svelte';
 	import LogBoard from '#lib/components/practice/log/LogBoard.svelte';
 	import MostPracticed from '#lib/components/practice/log/MostPracticed.svelte';
 	import StatusChip from '#lib/components/practice/StatusChip.svelte';
@@ -35,6 +36,8 @@
 
 	// One type on its own: the board's legend sets it, and the lists below follow
 	let kind = $state<LogKind | null>(null);
+	// Add time's "Logged …" line, held here so it outlasts the empty state it was sent from
+	let logged = $state<string | null>(null);
 	let sessions = $derived(
 		kind
 			? data.sessions
@@ -62,6 +65,17 @@
 		exercise_id: string | null;
 		skill_id: string | null;
 	}) => !item.song_id && !item.exercise_id && !item.skill_id;
+
+	/**
+	 * What an item with nothing behind it can be tied to, by its type. Writing names the
+	 * song being written and stays writing; a warm-up added by hand has only its name.
+	 */
+	const LINKS_FOR: Record<LogKind, ('song' | 'skill')[]> = {
+		'warm-up': [],
+		technique: ['skill'],
+		song: ['song', 'skill'],
+		songwriting: ['song']
+	};
 
 	/** The item whose name field opens as a search, when Edit was reached by its Link */
 	let linkFirst = $state<string | null>(null);
@@ -126,14 +140,18 @@
 	<div class="{panel} p-4 md:p-5">
 		<p class="font-display text-xl text-surface-900 dark:text-surface-100">Nothing logged yet</p>
 		<p class="mt-1 max-w-prose text-sm text-surface-500 dark:text-surface-300">
-			Start the clock on a song, a warm-up or a technique and the time shows up here, by week, month
-			and year. Only you can see this.
+			Start the clock on a song, a warm-up or a technique, or record on Ideas, and the time shows up
+			here, by week, month and year. Playing or writing away from the app? Add the time by hand.
+			Only you can see this.
 		</p>
 		<div class="mt-4 flex flex-wrap gap-2">
 			<a href="/practice/shed" class="{primaryButton} inline-flex items-center">Pick a song</a>
 			<a href="/practice/warm-up" class="{secondaryButton} inline-flex items-center">
 				Set up a warm-up
 			</a>
+		</div>
+		<div class="mt-4">
+			<AddTime bind:done={logged} />
 		</div>
 	</div>
 {:else}
@@ -182,15 +200,27 @@
 			{/if}
 		</div>
 
-		{#if sessions.length > 0}
-			<section class="min-w-0 md:col-start-1 md:row-start-2" aria-label="Sessions">
-				<h2 class={sectionHeading}>
-					Sessions{#if kind}
-						<span class="text-sm font-normal text-surface-500 dark:text-surface-300">
-							· {KIND_NAMES[kind].toLowerCase()} only
-						</span>
-					{/if}
-				</h2>
+		<section class="min-w-0 md:col-start-1 md:row-start-2" aria-label="Sessions">
+			<!-- Time the app didn't see goes in here: a type showing on its own makes way for it -->
+			<AddTime
+				bind:done={logged}
+				onlogged={(type) => (kind && kind !== type ? (kind = null) : null)}
+			>
+				{#snippet heading()}
+					<h2 class={sectionHeading}>
+						Sessions{#if kind}
+							<span class="text-sm font-normal text-surface-500 dark:text-surface-300">
+								· {KIND_NAMES[kind].toLowerCase()} only
+							</span>
+						{/if}
+					</h2>
+				{/snippet}
+			</AddTime>
+			{#if sessions.length === 0}
+				<p class="mt-2 text-sm text-surface-500 dark:text-surface-300">
+					Nothing logged this {unit}{kind ? ` as ${KIND_NAMES[kind].toLowerCase()}` : ''}.
+				</p>
+			{:else}
 				<ol
 					class="{panel} {panelRows} mt-2 transition-opacity duration-150 {loading
 						? 'opacity-50'
@@ -242,6 +272,7 @@
 															name="Name of {item.label}"
 															compact
 															searchFirst={linkFirst === item.id}
+															kinds={LINKS_FOR[item.type]}
 														/>
 														{#if naming.link}
 															<input
@@ -391,22 +422,28 @@
 													{item.label}
 												</span>
 												<!-- Nothing behind it yet: its time counts toward no song until it's linked -->
-												<button
-													type="button"
-													onclick={() => edit(session.id, item.id)}
-													aria-label="Link {item.label} to a song or technique"
-													class="{rowButton} h-7 px-2 text-xs"
-												>
-													<svg viewBox="0 0 16 16" class="h-3 w-3" fill="none" aria-hidden="true">
-														<path
-															d={linkIcon}
-															stroke="currentColor"
-															stroke-width="1.5"
-															stroke-linecap="round"
-														/>
-													</svg>
-													Link
-												</button>
+												{#if LINKS_FOR[item.type].length > 0}
+													<button
+														type="button"
+														onclick={() => edit(session.id, item.id)}
+														aria-label="Link {item.label} to a {item.type === 'technique'
+															? 'technique'
+															: item.type === 'song'
+																? 'song or technique'
+																: 'song'}"
+														class="{rowButton} h-7 px-2 text-xs"
+													>
+														<svg viewBox="0 0 16 16" class="h-3 w-3" fill="none" aria-hidden="true">
+															<path
+																d={linkIcon}
+																stroke="currentColor"
+																stroke-width="1.5"
+																stroke-linecap="round"
+															/>
+														</svg>
+														Link
+													</button>
+												{/if}
 											{/if}
 											{#if session.items.length > 1 || item.run_seconds}
 												<span class="ml-auto shrink-0 pl-2 text-surface-500 dark:text-surface-300">
@@ -461,7 +498,7 @@
 						a month for the rest.
 					</p>
 				{/if}
-			</section>
-		{/if}
+			{/if}
+		</section>
 	</div>
 {/if}

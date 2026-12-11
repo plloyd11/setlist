@@ -16,8 +16,10 @@
 		description: string | null;
 		updated_at: string;
 		versionCount: number;
-		/** Across every version. Optional, so a list that doesn't count them shows none. */
+		/** Across every version and riff. Optional, so a list that doesn't count them shows none. */
 		commentCount?: number;
+		/** Riffs in its deck. Optional, like the comments. */
+		riffCount?: number;
 		latestVersion: {
 			version_number: number;
 			duration_seconds: number | null;
@@ -121,6 +123,13 @@
 			</span>
 		</div>
 		<div class="flex items-center gap-2 text-xs text-surface-500 dark:text-surface-300">
+			{#if track.riffCount}
+				<span class="font-medium text-surface-700 dark:text-surface-200">
+					{track.riffCount}
+					{track.riffCount === 1 ? 'riff' : 'riffs'}
+				</span>
+				<span aria-hidden="true">&middot;</span>
+			{/if}
 			{#if track.commentCount}
 				<span
 					class="inline-flex items-center gap-1 font-medium text-surface-700 dark:text-surface-200"

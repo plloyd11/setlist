@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import { peaksOf } from './audio.js';
+import { LivePeaks } from './livePeaks.js';
 import { rig } from './rig.svelte.js';
 import { MODE_LABELS } from './rigFormat.js';
 import { listTakes, saveTake } from './takeStore.js';
@@ -113,6 +114,7 @@ class Recorder {
 	mics = $state<{ id: string; label: string }[]>([]);
 
 	#session: Session | null = null;
+	#live: LivePeaks | null = null;
 	/** The input went away while the take was still starting */
 	#lost = false;
 	#wakeLock = browser ? createWakeLock() : null;
@@ -125,6 +127,15 @@ class Recorder {
 
 	get recording(): boolean {
 		return this.phase === 'recording';
+	}
+
+	/**
+	 * The waveform of the take in progress, for drawing it as it's played. Not
+	 * reactive: read it once a frame while `phase` says there's a take. The last one
+	 * stays until the next take starts, so a drawing can hold its final frame.
+	 */
+	get live(): LivePeaks | null {
+		return this.#live;
 	}
 
 	/** Browsers only name inputs once access has been granted, so this may come back empty */
@@ -188,6 +199,7 @@ class Recorder {
 				throw new Error('lost');
 			}
 
+			this.#live = new LivePeaks(input.context.sampleRate);
 			this.#session = session;
 			this.phase = 'recording';
 			this.#wakeLock?.start();
@@ -301,6 +313,7 @@ class Recorder {
 		session.frames += data.samples.length;
 		// Only the take that's still running moves the readings
 		if (session !== this.#session) return;
+		this.#live?.push(data.samples);
 
 		const rate = session.input.context.sampleRate;
 		const seconds = session.frames / rate;

@@ -220,7 +220,7 @@ Below the board, the Practice skeleton: the work on the left, a 20rem rail on th
 
 Practice borrows the instrument idiom for the time you have, not the time the set takes. Today and Warm up open on one panel: a micro-label over the total in Tube Hot (the page's chromatic peak, next to the Hero CTA), the length picker, then a thin **session strip** drawn to scale above the run sheet of steps. Each row's numbered swatch matches its slice of the strip, so the swatches do the legend's job, and pointing at a row dims the other slices.
 
-**The session heats up.** Warm-up is cold steel, technique is working copper, songs are the hot filament (dark: `surface-300`, `accent-500`, `accent-hot`; light: `surface-500`, `accent-400`, `accent-600`). This ramp passes separation and contrast against each theme's panel surface; a ramp of three coppers doesn't, because hot and mid can't be told apart. Status colors and Limelight stay out of it.
+**The session heats up.** Warm-up is cold steel, technique is working copper, songs are the hot filament (dark: `surface-300`, `accent-500`, `accent-hot`; light: `surface-500`, `accent-400`, `accent-600`). This ramp passes separation and contrast against each theme's panel surface; a ramp of three coppers doesn't, because hot and mid can't be told apart. Status colors and Limelight stay out of it. **Songwriting** is off the ramp, in Ink violet (`ink-500` light, `ink-300` dark), because writing isn't a hotter kind of playing; it stacks on top and was checked beside the three.
 
 **Song status** is a chip with a dot, in the status colors: Needs work is Overtime Red, Learning is copper, Solid is On-Time Olive. Always `StatusChip`, so it reads the same in Today, Shed and the Log.
 

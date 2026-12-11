@@ -13,12 +13,14 @@
 		minutesToOffer,
 		newFreeTimer,
 		startOfAddedTime,
+		WRITING_LABEL,
 		type FreeLink,
 		type FreeTimer
 	} from '#lib/utils/freePlay.js';
 	import { formatPracticeTime } from '#lib/utils/practiceTime.js';
 	import FreePlayName from './FreePlayName.svelte';
 	import {
+		KIND_TONES,
 		field,
 		fieldLabel,
 		microLabel,
@@ -31,7 +33,8 @@
 	 * Practice the app can't see: an amp in the room, an acoustic on the sofa. A timer
 	 * started and stopped by hand, or time added afterwards, and either way the minutes
 	 * can be put right before they're logged. It goes under a name, or against a song or
-	 * technique picked with an @. After that it's a session like any other, and the Log's
+	 * technique picked with an @. Marked as songwriting, it counts as writing, and can name
+	 * the song being written. After that it's a session like any other, and the Log's
 	 * Edit corrects it.
 	 *
 	 * The timer itself is the app's (stores/freePlay), so a chip can show it on every
@@ -47,6 +50,8 @@
 	let label = $state(DEFAULT_FREE_LABEL);
 	/** The song or technique this counts toward, in place of a name */
 	let link = $state<FreeLink | null>(null);
+	/** It was writing, not playing: it logs as songwriting */
+	let writing = $state(false);
 	let minutes = $state<number | null>(null);
 	let day = $state('');
 	let saving = $state(false);
@@ -113,7 +118,15 @@
 		adding = null;
 		problem = null;
 		link = null;
+		setWriting(false);
 		if (timer) keep(null);
+	}
+
+	/** The default name follows along, so it doesn't log writing as "Free play" */
+	function setWriting(on: boolean) {
+		writing = on;
+		if (on && label.trim() === DEFAULT_FREE_LABEL) label = WRITING_LABEL;
+		if (!on && label.trim() === WRITING_LABEL) label = DEFAULT_FREE_LABEL;
 	}
 
 	async function save(event: SubmitEvent) {
@@ -150,7 +163,8 @@
 			label: name,
 			link,
 			seconds: amount,
-			startedAt
+			startedAt,
+			...(writing ? { kind: 'songwriting' as const } : {})
 		});
 		saving = false;
 		if (!saved) {
@@ -161,6 +175,7 @@
 		keep(null);
 		logged = { seconds: amount, on: link?.title ?? null };
 		link = null;
+		setWriting(false);
 		if (!label.trim()) label = DEFAULT_FREE_LABEL;
 		// The week beside this, and the day's total on the next practice screen
 		void invalidateAll();
@@ -198,7 +213,23 @@
 
 	{#if reviewing}
 		<form onsubmit={save} novalidate class="mt-3 flex flex-col gap-3">
-			<FreePlayName bind:label bind:link />
+			<FreePlayName bind:label bind:link kinds={writing ? ['song'] : ['song', 'skill']} />
+			<button
+				type="button"
+				aria-pressed={writing}
+				onclick={() => setWriting(!writing)}
+				class="focus-live inline-flex min-h-10 w-fit items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors duration-150 {writing
+					? 'border-ink-500 text-surface-900 dark:border-ink-300 dark:text-surface-100'
+					: 'border-surface-300 text-surface-600 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-300 dark:hover:bg-surface-700'}"
+			>
+				<span
+					class="h-2.5 w-2.5 shrink-0 rounded-sm {writing
+						? KIND_TONES.songwriting
+						: 'border border-surface-400'}"
+					aria-hidden="true"
+				></span>
+				Songwriting
+			</button>
 			<div class="flex gap-3">
 				<label class="block w-24 shrink-0">
 					<span class={fieldLabel}>Minutes</span>

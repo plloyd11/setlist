@@ -166,6 +166,14 @@
 	--color-accent-900: #1f1610;
 	--color-accent-hot: #d78951;
 
+	/* ---- Ink (songwriting) ----
+	   One data colour, for writing time in the practice log. It's off the
+	   session's heat ramp on purpose: writing isn't a step up from playing.
+	   500 on light panels, 300 on dark; checked with the dataviz validator
+	   against both, beside the three practice tones. Not a UI colour. */
+	--color-ink-300: #9d8fe0;
+	--color-ink-500: #6f68b8;
+
 	/* ---- Neon / Secondary (Limelight chartreuse) ----
 	   300-700 are hot signal steps (oklch C 0.17 at the bright end):
 	   300/400 for dark surfaces, 600/700 for light surfaces.

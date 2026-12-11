@@ -36,6 +36,12 @@ interface EventItem extends Base {
 	detail: EventNotificationDetail;
 }
 
+interface RiffItem extends Base {
+	type: 'riff';
+	demoTitle: string;
+	riffName: string;
+}
+
 export const load: PageServerLoad = async ({ params, locals: { supabase, safeGetSession } }) => {
 	const { session } = await safeGetSession();
 	if (!session) throw error(401, 'Not authenticated');
@@ -44,7 +50,7 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 	const { data: rows, error: loadError } = await supabase
 		.from('notifications')
 		.select(
-			'id, kind, read_at, created_at, actor_id, track_id, comment_id, detail, tracks(title), track_comments(body, timestamp_seconds, track_versions(version_number))'
+			'id, kind, read_at, created_at, actor_id, track_id, comment_id, riff_id, detail, tracks(title), track_riffs(name), track_comments(body, timestamp_seconds, riff_id, track_versions(version_number))'
 		)
 		.eq('band_id', params.id)
 		.eq('user_id', session.user.id)
@@ -62,14 +68,16 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 	// supabase-js types the many-to-one joins as arrays; at runtime they're objects
 	type Joined = {
 		tracks: { title: string } | null;
+		track_riffs: { name: string } | null;
 		track_comments: {
 			body: string;
 			timestamp_seconds: number | null;
+			riff_id: string | null;
 			track_versions: { version_number: number } | null;
 		} | null;
 	};
 
-	const notifications = (rows ?? []).flatMap<CommentItem | EventItem>((row) => {
+	const notifications = (rows ?? []).flatMap<CommentItem | EventItem | RiffItem>((row) => {
 		const base = {
 			id: row.id as string,
 			unread: row.read_at === null,
@@ -92,7 +100,22 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 			];
 		}
 
-		const { tracks: track, track_comments: comment } = row as unknown as Joined;
+		const { tracks: track, track_riffs: riff, track_comments: comment } = row as unknown as Joined;
+
+		// A riff added to a demo: its name as it is now, or as it was added
+		if (row.kind === 'riff_added') {
+			if (!track || !row.riff_id) return [];
+			return [
+				{
+					...base,
+					type: 'riff' as const,
+					demoTitle: track.title,
+					riffName: riff?.name ?? (row.detail as { name?: string } | null)?.name ?? 'A riff',
+					href: `/bands/${params.id}/demos/${row.track_id}?riff=${row.riff_id}`
+				}
+			];
+		}
+
 		// Both go with the row when they're deleted, so this is only a race
 		if (!track || !comment || !row.comment_id) return [];
 		return [
@@ -104,9 +127,11 @@ export const load: PageServerLoad = async ({ params, locals: { supabase, safeGet
 				body: comment.body,
 				timestampSeconds: comment.timestamp_seconds,
 				href: `/bands/${params.id}/demos/${row.track_id}?${new URLSearchParams({
-					...(comment.track_versions
-						? { version: String(comment.track_versions.version_number) }
-						: {}),
+					...(comment.riff_id
+						? { riff: comment.riff_id }
+						: comment.track_versions
+							? { version: String(comment.track_versions.version_number) }
+							: {}),
 					comment: row.comment_id
 				})}`
 			}

@@ -84,3 +84,21 @@ function durationFromElement(file: File): Promise<number | null> {
 		audio.src = url;
 	});
 }
+
+/**
+ * Stored peaks cut down to `count` bars for a thumbnail, each the loudest of the
+ * stretch it stands for, so a short hit still shows
+ */
+export function downsamplePeaks(peaks: number[] | null, count: number): number[] | null {
+	if (!peaks || peaks.length === 0) return null;
+	if (peaks.length <= count) return peaks;
+	const size = peaks.length / count;
+	const bars = new Array<number>(count);
+	for (let i = 0; i < count; i++) {
+		const end = Math.min(peaks.length, Math.floor((i + 1) * size));
+		let loudest = 0;
+		for (let j = Math.floor(i * size); j < end; j++) loudest = Math.max(loudest, peaks[j]);
+		bars[i] = loudest;
+	}
+	return bars;
+}

@@ -7,15 +7,19 @@
 export const LOG_RANGES = ['week', 'month', 'year'] as const;
 export type LogRange = (typeof LOG_RANGES)[number];
 
-/** In the order a session heats up, which is also the order a bar stacks, bottom up */
-export const LOG_KINDS = ['warm-up', 'technique', 'song'] as const;
+/**
+ * In the order a session heats up, which is also the order a bar stacks, bottom up.
+ * Songwriting is off that ramp, so it stacks on top in a colour of its own.
+ */
+export const LOG_KINDS = ['warm-up', 'technique', 'song', 'songwriting'] as const;
 export type LogKind = (typeof LOG_KINDS)[number];
 export type KindSeconds = Record<LogKind, number>;
 
 export const KIND_NAMES: Record<LogKind, string> = {
 	'warm-up': 'Warm-ups',
 	technique: 'Techniques',
-	song: 'Songs'
+	song: 'Songs',
+	songwriting: 'Songwriting'
 };
 
 export interface LogPeriod {
@@ -73,11 +77,16 @@ export interface LogBucket {
 
 const DAY_MS = 86_400_000;
 
-export const noSeconds = (): KindSeconds => ({ 'warm-up': 0, technique: 0, song: 0 });
+export const noSeconds = (): KindSeconds => ({
+	'warm-up': 0,
+	technique: 0,
+	song: 0,
+	songwriting: 0
+});
 
 /** All of it, or one kind's share */
 export const secondsOf = (seconds: KindSeconds, kind: LogKind | null): number =>
-	kind ? seconds[kind] : seconds['warm-up'] + seconds.technique + seconds.song;
+	kind ? seconds[kind] : LOG_KINDS.reduce((sum, each) => sum + seconds[each], 0);
 
 /** A plain day as a UTC instant. For arithmetic and for formatting with `timeZone: 'UTC'`. */
 export function logDate(date: string): Date {

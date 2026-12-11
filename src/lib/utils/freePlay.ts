@@ -9,6 +9,8 @@ const STORE_PREFIX = 'practice:free-play:v1:';
 export const MAX_FREE_MINUTES = 1440;
 export const MAX_FREE_LABEL = 200;
 export const DEFAULT_FREE_LABEL = 'Free play';
+/** Free play marked as writing, when it hasn't been given a name of its own */
+export const WRITING_LABEL = 'Songwriting';
 
 export interface FreeTimer {
 	/** The session and item this becomes, fixed at the start so a retried save can't double up */
@@ -104,11 +106,15 @@ export function startOfAddedTime(day: string, seconds: number, now: number): num
 	return Number.isFinite(midday) ? midday : null;
 }
 
+/** What a stretch of time is logged as. Writing may still name the song being written. */
+export type FreeKind = 'song' | 'exercise' | 'skill' | 'songwriting';
+
 /**
  * Log one stretch of free play. It goes in like any practice: a session with one item,
  * under ids the caller holds on to, so sending it twice is the same as once. Linked, it
  * counts toward that song or technique. With nothing to link to, it logs under its label
- * alone, as a demo does.
+ * alone, as a demo does. `kind` says what it was when that isn't the link's kind:
+ * songwriting, or a warm-up or technique added by hand with no link.
  */
 export async function logFreePlay(entry: {
 	sessionId: string;
@@ -117,6 +123,7 @@ export async function logFreePlay(entry: {
 	link: { kind: 'song' | 'skill'; id: string } | null;
 	seconds: number;
 	startedAt: number;
+	kind?: FreeKind;
 }): Promise<boolean> {
 	const lastActive = Math.min(Date.now(), entry.startedAt + entry.seconds * 1000);
 	try {
@@ -132,7 +139,7 @@ export async function logFreePlay(entry: {
 				items: [
 					{
 						id: entry.itemId,
-						kind: entry.link?.kind ?? 'song',
+						kind: entry.kind ?? entry.link?.kind ?? 'song',
 						ref_id: entry.link?.id ?? null,
 						label: entry.label,
 						practice_seconds: entry.seconds,

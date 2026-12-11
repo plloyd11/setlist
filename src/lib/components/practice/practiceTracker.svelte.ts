@@ -20,7 +20,7 @@ const CLOCK_BUTTON = '[data-practice-clock-button]';
 let leftRunningAt = 0;
 
 export interface PracticeItemRef {
-	kind: 'song' | 'exercise' | 'skill';
+	kind: 'song' | 'exercise' | 'skill' | 'songwriting';
 	/** Null when there's nothing to link to */
 	refId: string | null;
 	label: string;
