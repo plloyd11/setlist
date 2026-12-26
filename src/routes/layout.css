@@ -191,6 +191,32 @@
 	--color-neon-800: #3f451d;
 	--color-neon-900: #21240f;
 
+	/* ---- The Rig page's window (DESIGN.md, The Rig Window) ----
+	   A plugin's window, dark in both themes: graphite, one yellow for what's being
+	   shaped, teal for the cab. The band colours are the knobs' and their dots' on the
+	   display. Used by src/lib/components/rig/ and nowhere else. */
+	--color-fab-void: #090a0e;
+	--color-fab-display: #171922;
+	--color-fab-chrome: #1c1e27;
+	--color-fab-high: #272a36;
+	--color-fab-module: #13151b;
+	--color-fab-line: #2b2e3b;
+	--color-fab-text: #dfe2ea;
+	--color-fab-soft: #a6acbb;
+	--color-fab-muted: #858c9e;
+	--color-fab-yellow: #f4cf3a;
+	--color-fab-teal: #56e2c2;
+	--color-fab-pink: #ff8fb3;
+	--color-fab-green: #62c544;
+	--color-fab-orange: #f59a3c;
+	--color-fab-red: #f0563a;
+	--color-fab-low-cut: #c4e04a;
+	--color-fab-depth: #f2603f;
+	--color-fab-bass: #4a9df5;
+	--color-fab-mid: #c65cf0;
+	--color-fab-treble: #7d6cf7;
+	--color-fab-presence: #3fd3a2;
+
 	/* ---- Danger (warm red, muted to fit palette) ---- */
 	--color-danger-50: #fdf0ed;
 	--color-danger-100: #f9d5cc;

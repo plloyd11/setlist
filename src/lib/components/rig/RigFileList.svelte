@@ -32,8 +32,16 @@
 	let models = $derived(kind === 'models');
 	let files = $derived(models ? rig.models : rig.irs);
 	let nam = $derived(rig.settings.mode === 'nam');
-	// Amps and pedals both: a capture is a capture, and either can go in either slot
 	let title = $derived(models ? 'NAM models' : 'Cab IRs');
+	/** Models in the two lists the amp and pedal menus have; IRs in one */
+	let groups = $derived(
+		models
+			? [
+					{ name: 'Amps', files: files.filter((file) => file.gear !== 'pedal') },
+					{ name: 'Pedals', files: files.filter((file) => file.gear === 'pedal') }
+				].filter((group) => group.files.length > 0)
+			: [{ name: null, files }]
+	);
 	let totalBytes = $derived(files.reduce((sum, file) => sum + file.size, 0));
 
 	let editing = $state<string | null>(null);
@@ -75,7 +83,7 @@
 		if (models) {
 			// A model only sounds in NAM mode, so using one goes there
 			await rig.setMode('nam');
-			await rig.selectModel(file.id);
+			await (file.gear === 'pedal' ? rig.selectPedal(file.id) : rig.selectModel(file.id));
 		} else {
 			await rig.selectIr(file.id);
 		}
@@ -145,111 +153,138 @@
 	</div>
 
 	{#if files.length > 0}
-		<ul class="{panelRows} border-t border-surface-200 dark:border-surface-700">
-			{#each files as file (file.id)}
-				{@const notes = alsoUsed(file)}
-				<li class="flex min-h-14 items-center gap-1.5 py-2 pr-2 pl-4">
-					<div class="min-w-0 flex-1">
-						{#if editing === file.id}
-							<input
-								use:focusAndSelect
-								bind:value={draft}
-								maxlength={FILE_NAME_MAX}
-								aria-label="New name for {file.name}"
-								class="{field} min-h-9"
-								onkeydown={(e) => renameKeydown(e, file)}
-								onblur={() => commitRename(file)}
-							/>
-						{:else}
-							<p
-								class="truncate text-sm font-medium text-surface-900 dark:text-surface-100"
-								title={file.name}
+		{#each groups as group (group.name)}
+			{#if group.name}
+				<h4
+					class="border-t border-surface-200 px-4 pt-3 pb-1.5 font-sans text-sm font-medium text-surface-600 dark:border-surface-700 dark:text-surface-300"
+				>
+					{group.name}
+				</h4>
+			{/if}
+			<ul
+				aria-label={group.name}
+				class="{panelRows} border-t border-surface-200 dark:border-surface-700"
+			>
+				{#each group.files as file (file.id)}
+					{@const notes = alsoUsed(file)}
+					<li class="flex min-h-14 items-center gap-1.5 py-2 pr-2 pl-4">
+						<div class="min-w-0 flex-1">
+							{#if editing === file.id}
+								<input
+									use:focusAndSelect
+									bind:value={draft}
+									maxlength={FILE_NAME_MAX}
+									aria-label="New name for {file.name}"
+									class="{field} min-h-9"
+									onkeydown={(e) => renameKeydown(e, file)}
+									onblur={() => commitRename(file)}
+								/>
+							{:else}
+								<p
+									class="truncate text-sm font-medium text-surface-900 dark:text-surface-100"
+									title={file.name}
+								>
+									{file.name}
+								</p>
+								<!-- A TONE3000 file keeps its maker and license beside it, as their terms ask -->
+								<p class="mt-0.5 text-xs text-surface-500 dark:text-surface-300">
+									{formatFileSize(file.size)}
+									{#if file.source}
+										· By {file.source.creator} · {licenseLabel(file.source.license)} ·
+										<a
+											href={file.source.toneUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											title={file.source.toneTitle}
+											class="focus-live rounded-sm font-medium text-surface-700 underline underline-offset-2 dark:text-surface-200"
+											>On TONE3000</a
+										>
+									{/if}
+									{#each notes as note (note)}
+										· {note}
+									{/each}
+									{#if models}
+										{@const other = file.gear === 'pedal' ? 'amp' : 'pedal'}
+										·
+										<button
+											type="button"
+											class="focus-live rounded-sm font-medium text-surface-700 underline underline-offset-2 dark:text-surface-200"
+											aria-label="Move {file.name} to {other}s"
+											title="Lists it in the {other} menu instead"
+											onclick={() => rig.setModelGear(file.id, other)}
+										>
+											Move to {other}s
+										</button>
+									{/if}
+								</p>
+							{/if}
+						</div>
+						{#if inUse(file)}
+							<span
+								class="shrink-0 px-2 text-xs font-medium text-surface-600 dark:text-surface-300"
 							>
-								{file.name}
-							</p>
-							<!-- A TONE3000 file keeps its maker and license beside it, as their terms ask -->
-							<p class="mt-0.5 text-xs text-surface-500 dark:text-surface-300">
-								{formatFileSize(file.size)}
-								{#if file.source}
-									· By {file.source.creator} · {licenseLabel(file.source.license)} ·
-									<a
-										href={file.source.toneUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										title={file.source.toneTitle}
-										class="focus-live rounded-sm font-medium text-surface-700 underline underline-offset-2 dark:text-surface-200"
-										>On TONE3000</a
-									>
-								{/if}
-								{#each notes as note (note)}
-									· {note}
-								{/each}
-							</p>
+								In use
+							</span>
+						{:else}
+							<button
+								type="button"
+								class={rowAction}
+								aria-label="{models && !nam ? 'Use in NAM' : 'Use'}: {file.name}"
+								onclick={() => use(file)}
+							>
+								{models && !nam ? 'Use in NAM' : 'Use'}
+							</button>
 						{/if}
-					</div>
-					{#if inUse(file)}
-						<span class="shrink-0 px-2 text-xs font-medium text-surface-600 dark:text-surface-300">
-							In use
-						</span>
-					{:else}
 						<button
 							type="button"
-							class={rowAction}
-							aria-label="{models && !nam ? 'Use in NAM' : 'Use'}: {file.name}"
-							onclick={() => use(file)}
+							class={iconButton}
+							aria-label="Rename {file.name}"
+							title="Rename"
+							onclick={() => startRename(file)}
 						>
-							{models && !nam ? 'Use in NAM' : 'Use'}
+							<svg
+								width="15"
+								height="15"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M12 20h9" />
+								<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+							</svg>
 						</button>
-					{/if}
-					<button
-						type="button"
-						class={iconButton}
-						aria-label="Rename {file.name}"
-						title="Rename"
-						onclick={() => startRename(file)}
-					>
-						<svg
-							width="15"
-							height="15"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
+						<button
+							type="button"
+							class={iconButton}
+							aria-label="Remove {file.name}"
+							title="Remove"
+							onclick={() => onremove(file)}
 						>
-							<path d="M12 20h9" />
-							<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-						</svg>
-					</button>
-					<button
-						type="button"
-						class={iconButton}
-						aria-label="Remove {file.name}"
-						title="Remove"
-						onclick={() => onremove(file)}
-					>
-						<svg
-							width="15"
-							height="15"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							aria-hidden="true"
-						>
-							<path d="M18 6 6 18M6 6l12 12" />
-						</svg>
-					</button>
-				</li>
-			{/each}
-		</ul>
+							<svg
+								width="15"
+								height="15"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								aria-hidden="true"
+							>
+								<path d="M18 6 6 18M6 6l12 12" />
+							</svg>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/each}
 	{:else}
 		<p class="px-4 pb-4 text-sm text-surface-500 dark:text-surface-300">
 			{models
-				? 'No amp models yet. NAM mode needs one: a .nam file, or a capture from TONE3000.'
+				? 'No amps or pedals yet. NAM mode needs an amp: a .nam file, or a capture from TONE3000.'
 				: 'No cab IRs yet. An IR is a short .wav that stands in for the speaker and mic. The ones you upload follow your account.'}
 		</p>
 	{/if}

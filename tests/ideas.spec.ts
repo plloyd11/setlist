@@ -4,8 +4,8 @@
  * Chromium's fake capture device stands in for the microphone and for the rig's
  * interface, as in the rig specs. What a take sounds like is never asserted (suite
  * philosophy): these drive the recorder, the live waveform it draws, the takes kept
- * in IndexedDB, the selection and the crop, the send to a band (the real Demos upload, against real storage), and the Record unit
- * at the foot of the Rig page.
+ * in IndexedDB, the selection and the crop, the send to a band (the real Demos upload,
+ * against real storage), and Record in the bar across the Rig page.
  *
  * A take is only kept if something was heard, so each recording runs long enough to
  * catch the fake device's beep.
@@ -14,6 +14,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { createBand, createTrackData } from './helpers/factories';
 import { cleanupRigIrs, cleanupTrackAudio, safeDelete } from './helpers/cleanup';
+import { chooseRigInput } from './helpers/rig';
 
 test.use({
 	launchOptions: {
@@ -293,18 +294,12 @@ test.describe('Recording the rig', () => {
 	test('records what the rig plays, and keeps the take when the rig goes off', async ({ page }) => {
 		await page.goto('/rig');
 		const board = page.getByRole('region', { name: 'Rig', exact: true });
-		const input = board.getByRole('combobox', { name: 'Input', exact: true });
-		await expect(input).toBeVisible();
-		const deviceId = await input.locator('option:not([disabled])').first().getAttribute('value');
-		expect(deviceId).toBeTruthy();
-		await input.selectOption(deviceId!);
+		await chooseRigInput(page);
 
 		// Nothing to record until the rig is on
-		const unit = board.getByRole('group', { name: 'Record', exact: true });
-		const record = unit.getByRole('button', { name: 'Record', exact: true });
-		const note = unit.getByTestId('rig-take');
+		const record = board.getByRole('button', { name: 'Record', exact: true });
+		const note = board.getByTestId('rig-take');
 		await expect(record).toBeDisabled();
-		await expect(note).toContainText('Turn Monitor on');
 
 		const monitor = board.getByRole('button', { name: 'Monitor' });
 		await monitor.click();
@@ -312,13 +307,13 @@ test.describe('Recording the rig', () => {
 		await expect(record).toBeEnabled();
 
 		await record.click();
-		await expect(unit.getByTestId('take-clock')).toHaveText('0:02', { timeout: 10_000 });
-		await unit.getByRole('button', { name: 'Stop recording' }).click();
+		await expect(board.getByTestId('take-clock')).toHaveText('0:02', { timeout: 10_000 });
+		await board.getByRole('button', { name: 'Stop recording' }).click();
 		await expect(note).toContainText('Kept as Idea 1.');
 
 		// Turning the rig off mid-take ends the take with what it has
 		await record.click();
-		await expect(unit.getByTestId('take-clock')).toHaveText('0:02', { timeout: 10_000 });
+		await expect(board.getByTestId('take-clock')).toHaveText('0:02', { timeout: 10_000 });
 		await monitor.click();
 		await expect(monitor).toHaveAttribute('aria-pressed', 'false');
 		await expect(note).toContainText('Kept as Idea 2.');

@@ -10,6 +10,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { createSong } from './helpers/factories';
 import { safeDelete } from './helpers/cleanup';
+import { chooseRigInput } from './helpers/rig';
 
 test.use({
 	launchOptions: {
@@ -57,10 +58,9 @@ test.describe('Tuner', () => {
 		await playTone(page, 110);
 		await page.goto('/rig');
 		const board = page.getByRole('region', { name: 'Rig', exact: true });
-		await chooseInput(page, board);
+		await chooseRigInput(page);
 
-		const unit = board.getByRole('group', { name: 'Tuner', exact: true });
-		const tuner = unit.getByRole('button', { name: 'Tuner' });
+		const tuner = board.getByRole('button', { name: 'Tuner' });
 		const monitor = board.getByRole('button', { name: 'Monitor' });
 		await expect(monitor).toHaveAttribute('aria-pressed', 'false');
 
@@ -68,33 +68,33 @@ test.describe('Tuner', () => {
 		await tuner.click();
 		await expect(tuner).toHaveAttribute('aria-pressed', 'true');
 		await expect(monitor).toHaveAttribute('aria-pressed', 'true');
-		await expect(unit.getByTestId('tuner-note')).toHaveText('A2', { timeout: 10_000 });
-		await expect(unit.getByTestId('tuner-cents')).toHaveText('0 cents');
-		await expect(unit.getByText('A2, in tune')).toBeAttached();
+		await expect(board.getByTestId('tuner-note')).toHaveText('A2', { timeout: 10_000 });
+		await expect(board.getByTestId('tuner-cents')).toHaveText('0 cents');
+		await expect(board.getByText('A2, in tune')).toBeAttached();
 
 		// 112 Hz is 31 cents sharp of A
 		await page.evaluate(() =>
 			(window as unknown as { tunerTone: (hz: number) => void }).tunerTone(112)
 		);
-		await expect(unit.getByTestId('tuner-cents')).toHaveText(/^\+3[0-2] cents$/, {
+		await expect(board.getByTestId('tuner-cents')).toHaveText(/^\+3[0-2] cents$/, {
 			timeout: 10_000
 		});
-		await expect(unit.getByText(/A2, 3[0-2] cents sharp/)).toBeAttached();
+		await expect(board.getByText(/A2, 3[0-2] cents sharp/)).toBeAttached();
 
 		// Another string: low E, flat
 		await page.evaluate(() =>
 			(window as unknown as { tunerTone: (hz: number) => void }).tunerTone(81)
 		);
-		await expect(unit.getByTestId('tuner-note')).toHaveText('E2', { timeout: 10_000 });
-		await expect(unit.getByText(/E2, \d+ cents flat/)).toBeAttached();
+		await expect(board.getByTestId('tuner-note')).toHaveText('E2', { timeout: 10_000 });
+		await expect(board.getByText(/E2, \d+ cents flat/)).toBeAttached();
 
 		// The headphones go quiet while tuning, and come back after
-		const output = board.getByTestId('rig-output-meter').getByTestId('rig-meter-reading');
-		await expect(output).toHaveText(/^--\s*dB$/, { timeout: 10_000 });
+		const output = board.getByTestId('rig-output-meter').locator('[data-reading]');
+		await expect(output).toHaveAttribute('data-reading', '--', { timeout: 10_000 });
 		await tuner.click();
 		await expect(tuner).toHaveAttribute('aria-pressed', 'false');
-		await expect(unit.getByTestId('tuner-readout')).toHaveCount(0);
-		await expect(output).toHaveText(/^-?\d+\s*dB$/, { timeout: 10_000 });
+		await expect(board.getByTestId('tuner-readout')).toHaveCount(0);
+		await expect(output).toHaveAttribute('data-reading', /^-?\d+$/, { timeout: 10_000 });
 		await expect(monitor).toHaveAttribute('aria-pressed', 'true');
 
 		// Leaving with it on turns it off: muted headphones with no tuner in sight would

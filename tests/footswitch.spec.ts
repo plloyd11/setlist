@@ -11,6 +11,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { createSong, createSongAudio } from './helpers/factories';
 import { cleanupSongAudio, safeDelete } from './helpers/cleanup';
+import { chooseRigInput } from './helpers/rig';
 
 test.use({
 	launchOptions: {
@@ -180,14 +181,8 @@ test.describe('Footswitch', () => {
 		// MIDI is asked for again on the next page, because a MIDI pedal is bound
 		await page.goto('/rig');
 		const board = page.getByRole('region', { name: 'Rig', exact: true });
-		const input = board.getByRole('combobox', { name: 'Input', exact: true });
-		await expect(input).toBeVisible();
-		await input.selectOption(
-			(await input.locator('option:not([disabled])').first().getAttribute('value'))!
-		);
-		const tuner = board.getByRole('group', { name: 'Tuner', exact: true }).getByRole('button', {
-			name: 'Tuner'
-		});
+		await chooseRigInput(page);
+		const tuner = board.getByRole('button', { name: 'Tuner' });
 
 		await sendMidi(page, [0xb0, 64, 127]);
 		await expect(tuner).toHaveAttribute('aria-pressed', 'true');

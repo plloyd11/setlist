@@ -4,20 +4,25 @@ import {
 	deleteRigFile,
 	getRigFileBytes,
 	listRigFiles,
-	looksLikeNamModel,
 	MAX_IR_BYTES,
 	MAX_MODEL_BYTES,
+	readNamModel,
 	renameRigFile,
 	rigFileName,
 	saveRigFile,
 	updateRigFile,
+	type ModelSlot,
 	type RigFile,
 	type RigFileKind,
 	type RigFileSource
 } from './rigStore.js';
 import { AttackDetector } from './attackDetector.js';
+import { GuitarTone } from './guitarTone.js';
 import { PitchTracker, type TunerReading } from './pitchDetector.js';
 import type { RigCloud } from './rigCloud.js';
+import { spectrumAt, TONE_BANDS, TONE_FILTERS, toneToDb, type ToneBand } from './rigResponse.js';
+// A file of its own, never inlined: see recorder.svelte.ts
+import gateUrl from './rigGate.worklet.js?url&no-inline';
 
 /**
  * The rig: an audio interface's input played back into the same headphones as the
@@ -32,8 +37,12 @@ import type { RigCloud } from './rigCloud.js';
  * Each mode keeps its own input, gains, filters and IR, because a load box's line out
  * and a guitar plugged straight in want very different settings.
  *
- * Chain: input channel → gain (metered) → pedal and amp models (NAM mode) → low cut
- *        → high cut → IR (or two, blended) → level → limiter (metered) → out
+ * Chain: input channel → gain (metered) → pedal and amp models (NAM mode) → gate
+ *        → tone stack (NAM mode) → low cut → high cut → IR (or two, blended) → level
+ *        → limiter (metered) → out
+ *
+ * The gate listens to the guitar and acts after the amp, so it kills the amp's hiss
+ * too. It's a worklet, made the first time it's switched on and left in after that.
  *
  * In NAM mode a second model can sit in front of the amp: a drive or boost pedal's
  * capture, as a second NAM node. It plays at its own level, since how hard a pedal
@@ -77,6 +86,15 @@ export interface RigSetup {
 	 * Only NAM has it.
 	 */
 	masterDb: number;
+	/** The noise gate, and how loud the guitar has to be to open it, in dBFS */
+	gateOn: boolean;
+	gateDb: number;
+	/** The amp's gain knob: how hard everything before the model hits it. NAM's, like the rest. */
+	driveDb: number;
+	/** The amp's tone stack. Off, the five knobs keep their places and do nothing. */
+	toneOn: boolean;
+	/** One for each of TONE_BANDS, 0 to 10 with 5 flat */
+	tone: number[];
 }
 
 /** The first IR or the second */
@@ -101,9 +119,6 @@ export interface RigSettings {
 	pedalDb: number;
 }
 
-/** Which of NAM mode's two models: the amp, or the pedal in front of it */
-export type ModelSlot = 'amp' | 'pedal';
-
 /** One mode's whole setup, kept under a name */
 export interface RigPreset {
 	id: string;
@@ -123,6 +138,9 @@ export const LOW_CUT = { min: 20, max: 250 } as const;
 export const HIGH_CUT = { min: 2000, max: 20000 } as const;
 export const PEDAL_DB = { min: -12, max: 12 } as const;
 export const MASTER_DB = { min: -12, max: 24 } as const;
+export const GATE_DB = { min: -80, max: -20 } as const;
+export const DRIVE_DB = { min: -12, max: 12 } as const;
+export const TONE = { min: 0, max: 10, flat: 5 } as const;
 
 export const PRESET_NAME_MAX = 60;
 export const FILE_NAME_MAX = 120;
@@ -137,6 +155,10 @@ const LIMITING_DB = -0.5;
 const PLAYING_HOLD_MS = 5000;
 /** The tuner reads every few frames: steady enough to watch, and cheap */
 const TUNER_EVERY_FRAMES = 3;
+/** The Rig page's display looks this often: smooth enough to watch */
+const SCOPE_EVERY_MS = 32;
+/** How far its spectrum falls back a look, so it can be read */
+const SPECTRUM_FALL_DB = 1.1;
 /** NAM models report their loudness; this evens them out, as the NAM plugin does */
 const MODEL_LOUDNESS_DB = -18;
 /** A model's metadata isn't trusted to ask for more than this either way */
@@ -159,7 +181,12 @@ const DEFAULT_SETUP: RigSetup = {
 	irId: null,
 	irId2: null,
 	irBlend: 0.5,
-	masterDb: 0
+	masterDb: 0,
+	gateOn: false,
+	gateDb: -60,
+	driveDb: 0,
+	toneOn: true,
+	tone: TONE_BANDS.map(() => TONE.flat)
 };
 
 const DEFAULTS: RigSettings = {
@@ -205,7 +232,14 @@ function sanitizeSetup(value: unknown): RigSetup {
 		irId: optionalId(v.irId),
 		irId2: optionalId(v.irId2),
 		irBlend: bounded(v.irBlend, DEFAULT_SETUP.irBlend, 0, 1),
-		masterDb: bounded(v.masterDb, DEFAULT_SETUP.masterDb, MASTER_DB.min, MASTER_DB.max)
+		masterDb: bounded(v.masterDb, DEFAULT_SETUP.masterDb, MASTER_DB.min, MASTER_DB.max),
+		gateOn: v.gateOn === true,
+		gateDb: bounded(v.gateDb, DEFAULT_SETUP.gateDb, GATE_DB.min, GATE_DB.max),
+		driveDb: bounded(v.driveDb, DEFAULT_SETUP.driveDb, DRIVE_DB.min, DRIVE_DB.max),
+		toneOn: v.toneOn !== false,
+		tone: TONE_BANDS.map((_, band) =>
+			bounded(Array.isArray(v.tone) ? v.tone[band] : undefined, TONE.flat, TONE.min, TONE.max)
+		)
 	};
 }
 
@@ -296,6 +330,12 @@ function sameSetup(a: RigSetup, b: RigSetup): boolean {
 		a.irId === b.irId &&
 		a.irId2 === b.irId2 &&
 		a.masterDb === b.masterDb &&
+		a.gateOn === b.gateOn &&
+		// Off, where a knob was left makes no difference
+		(!a.gateOn || a.gateDb === b.gateDb) &&
+		a.driveDb === b.driveDb &&
+		a.toneOn === b.toneOn &&
+		(!a.toneOn || a.tone.every((value, band) => value === b.tone[band])) &&
 		// The blend only makes a difference once there are two IRs to blend
 		(!(a.irId && a.irId2) || a.irBlend === b.irBlend)
 	);
@@ -362,7 +402,7 @@ export function loudnessTrimDb(modelLoudness: number): number {
 export function sampleRateNote(modelRate: number, interfaceRate: number): string | null {
 	if (modelRate <= 0 || Math.abs(modelRate - interfaceRate) < 1) return null;
 	const khz = (hz: number) => `${Number((hz / 1000).toFixed(1))} kHz`;
-	return `This model was made at ${khz(modelRate)} and your interface is running at ${khz(interfaceRate)}, so it won't sound quite right. Set the interface to ${khz(modelRate)} (Audio MIDI Setup on a Mac), then turn Monitor off and on.`;
+	return `This model was made at ${khz(modelRate)} and your interface is running at ${khz(interfaceRate)}, so it won't sound quite right. Set the interface to ${khz(modelRate)} (Audio MIDI Setup on a Mac), then turn the rig off and on.`;
 }
 
 function tooBig(label: string, kind: 'model' | 'ir'): string {
@@ -412,6 +452,10 @@ type Graph = {
 	ampOut: GainNode;
 	/** The loaded model's loudness trim, in dB: 0 with none */
 	trimDb: number;
+	/** Made the first time the gate's switched on; until then the amp goes straight past */
+	gate: Promise<AudioWorkletNode> | null;
+	/** One filter for each of TONE_BANDS, in line, flat while the tone stack is off */
+	tone: BiquadFilterNode[];
 	lowCut: BiquadFilterNode;
 	highCut: BiquadFilterNode;
 	/** One per IR slot, made fresh for each IR */
@@ -423,6 +467,9 @@ type Graph = {
 	 * recorded from, so turning the headphones down doesn't turn the take down
 	 */
 	post: GainNode;
+	/** The finished sound's spectrum, for the Rig page's display */
+	scopeAnalyser: AnalyserNode;
+	scopeBins: Float32Array<ArrayBuffer>;
 	level: GainNode;
 	limiter: DynamicsCompressorNode;
 	/** What reaches the headphones, after the limiter */
@@ -443,10 +490,18 @@ function buildGraph(
 	const tunerAnalyser = ctx.createAnalyser();
 	const pedalOut = ctx.createGain();
 	const ampOut = ctx.createGain();
+	const tone = TONE_BANDS.map((band) => {
+		const filter = ctx.createBiquadFilter();
+		filter.type = TONE_FILTERS[band].kind;
+		filter.frequency.value = TONE_FILTERS[band].hz;
+		filter.Q.value = TONE_FILTERS[band].q;
+		return filter;
+	});
 	const lowCut = ctx.createBiquadFilter();
 	const highCut = ctx.createBiquadFilter();
 	const irGains: [GainNode, GainNode] = [ctx.createGain(), ctx.createGain()];
 	const post = ctx.createGain();
+	const scopeAnalyser = ctx.createAnalyser();
 	const level = ctx.createGain();
 	const limiter = ctx.createDynamicsCompressor();
 	const outAnalyser = ctx.createAnalyser();
@@ -456,6 +511,10 @@ function buildGraph(
 	// Twice the window at 88.2 and 96 kHz, so a bass's low notes still fit a few periods
 	tunerAnalyser.fftSize = ctx.sampleRate > 50_000 ? 8192 : 4096;
 	outAnalyser.fftSize = 1024;
+	scopeAnalyser.fftSize = 4096;
+	// The display does its own easing
+	scopeAnalyser.smoothingTimeConstant = 0;
+	tunerAnalyser.smoothingTimeConstant = 0;
 	lowCut.type = 'highpass';
 	lowCut.frequency.value = setup.lowCut;
 	highCut.type = 'lowpass';
@@ -472,9 +531,10 @@ function buildGraph(
 	input.connect(analyser);
 	analyser.connect(tunerAnalyser);
 	input.connect(pedalOut).connect(ampOut);
-	ampOut.connect(lowCut).connect(highCut);
+	[...tone, lowCut, highCut].reduce<AudioNode>((from, to) => from.connect(to), ampOut);
 	for (const gain of irGains) gain.connect(post);
 	post.connect(level);
+	post.connect(scopeAnalyser);
 	level.connect(limiter).connect(ctx.destination);
 	limiter.connect(outAnalyser);
 
@@ -493,11 +553,15 @@ function buildGraph(
 		pedalOut,
 		ampOut,
 		trimDb: 0,
+		gate: null,
+		tone,
 		lowCut,
 		highCut,
 		convolvers: [null, null],
 		irGains,
 		post,
+		scopeAnalyser,
+		scopeBins: new Float32Array(scopeAnalyser.frequencyBinCount),
 		level,
 		limiter,
 		outAnalyser,
@@ -528,6 +592,16 @@ class Rig {
 	outDb = $state(-Infinity);
 	/** The safety limiter is turning the output down right now */
 	limiting = $state(false);
+	/** The gate has shut the sound off, between notes */
+	gateShut = $state(false);
+	/** The finished sound in dB at each of AXIS_HZ, while a display is on screen */
+	spectrum = $state.raw<number[]>([]);
+	/** The guitar's own tone before the amp, the same way. Null until enough's been played. */
+	guitarCurve = $state.raw<number[] | null>(null);
+	/** How hard the speaker is working, 0 to 1 */
+	thump = $state(0);
+	/** Displays on screen: with none, nobody's looking and none of that is worked out */
+	scopes = 0;
 	latencyMs = $state<number | null>(null);
 	/** The rate the interface is running at, while the rig is on */
 	sampleRate = $state<number | null>(null);
@@ -569,6 +643,9 @@ class Rig {
 	#pitch = new PitchTracker();
 	#tunerFrame = 0;
 	#lastLatency = 0;
+	#lastScope = 0;
+	#scopeLook = 0;
+	#guitar = new GuitarTone();
 	/** Bumped by every open and stop, so a slow open that's been overtaken backs out */
 	#openSeq = 0;
 	/** Told when the running context is about to close: see tap() */
@@ -673,8 +750,7 @@ class Rig {
 						// Added on another device
 						const bytes = await cloud.download(ir.id);
 						const saved = await saveRigFile('irs', ir.name, bytes, undefined, {
-							id: ir.id,
-							owner: cloud.userId
+							synced: { id: ir.id, owner: cloud.userId }
 						});
 						this.irs = [...this.irs.filter((file) => file.id !== saved.id), saved];
 					} else if (mine.owner !== cloud.userId) {
@@ -854,6 +930,8 @@ class Rig {
 		this.#ramp(graph.highCut.frequency, setup.highCut);
 		this.#ramp(graph.level.gain, this.#headphoneLevel());
 		this.#connectChannel();
+		this.#applyTone(graph);
+		this.#applyGate(graph);
 		await Promise.all([this.#loadModel(), this.#loadPedal(), this.#loadIrs()]);
 	}
 
@@ -906,6 +984,16 @@ class Rig {
 				: {})
 		});
 		await this.#applySetup();
+	}
+
+	/** The next saved rig in the list, or the one before, round and round */
+	async stepPreset(by: 1 | -1) {
+		const count = this.presets.length;
+		if (count === 0) return;
+		const at = this.presets.findIndex((preset) => preset.id === this.activePresetId);
+		// From a sound that isn't saved, forwards is the first and back is the last
+		const next = at === -1 ? (by === 1 ? 0 : count - 1) : (at + by + count) % count;
+		await this.applyPreset(this.presets[next].id);
 	}
 
 	renamePreset(id: string, name: string): string | null {
@@ -997,11 +1085,7 @@ class Rig {
 		this.error = await this.#addModelFile(file, true, slot);
 	}
 
-	async #addModelFile(
-		file: File,
-		select: boolean,
-		slot: ModelSlot = 'amp'
-	): Promise<string | null> {
+	async #addModelFile(file: File, select: boolean, slot?: ModelSlot): Promise<string | null> {
 		if (!/\.nam$/i.test(file.name)) {
 			return slot === 'pedal'
 				? 'Pedals need to be .nam captures.'
@@ -1021,7 +1105,8 @@ class Rig {
 	/**
 	 * Several files at once, sorted by what they are: .nam models and .wav IRs. One of
 	 * a kind is chosen straight away, as adding it from its picker would. A batch is
-	 * only kept, so the sound doesn't change ten times on the way in.
+	 * only kept, so the sound doesn't change ten times on the way in. Nobody has said
+	 * whether a model is an amp or a pedal here, so the file does.
 	 */
 	async addFiles(files: File[]) {
 		this.error = null;
@@ -1047,7 +1132,8 @@ class Rig {
 
 	/**
 	 * Check a model, keep it in this browser and choose it, as the amp or the pedal:
-	 * from a file, or from TONE3000 with its `source`. Returns what went wrong, if anything.
+	 * from a file, or from TONE3000 with its `source`. The menu it was added from (`slot`)
+	 * says which it is; without one, the file does. Returns what went wrong, if anything.
 	 */
 	async keepModel(
 		bytes: ArrayBuffer,
@@ -1055,21 +1141,65 @@ class Rig {
 		label = name,
 		source?: RigFileSource,
 		select = true,
-		slot: ModelSlot = 'amp'
+		slot?: ModelSlot
 	): Promise<string | null> {
 		if (bytes.byteLength > MAX_MODEL_BYTES) return tooBig(label, 'model');
-		if (!looksLikeNamModel(new TextDecoder().decode(bytes))) {
-			return `${label} isn't a NAM model.`;
-		}
+		const model = readNamModel(new TextDecoder().decode(bytes));
+		if (!model) return `${label} isn't a NAM model.`;
+		const gear = slot ?? model.gear ?? 'amp';
 		try {
-			const saved = await saveRigFile('models', name, bytes, source);
+			const saved = await saveRigFile('models', name, bytes, source, { gear });
 			this.models = [...this.models, saved];
 			if (select)
-				await (slot === 'pedal' ? this.selectPedal(saved.id) : this.selectModel(saved.id));
+				await (gear === 'pedal' ? this.selectPedal(saved.id) : this.selectModel(saved.id));
 			return null;
 		} catch {
 			return "Couldn't save the model in this browser. A private window may not allow it.";
 		}
+	}
+
+	/**
+	 * What a slot's menu lists: amps for the amp, pedals for the pedal. Whatever is in the
+	 * slot now is always listed, so a rig saved with one in the other's place still reads.
+	 */
+	modelsFor(slot: ModelSlot): RigFile[] {
+		const { modelId, pedalId } = this.settings;
+		const chosen = slot === 'pedal' ? pedalId : modelId;
+		return this.models.filter((model) => (model.gear ?? 'amp') === slot || model.id === chosen);
+	}
+
+	/** Puts a model in the other list. It stays where it's plugged in until that's changed. */
+	async setModelGear(id: string, gear: ModelSlot) {
+		this.error = null;
+		try {
+			await updateRigFile('models', id, { gear });
+		} catch {
+			this.error = "Couldn't move that model.";
+			return;
+		}
+		this.models = this.models.map((model) => (model.id === id ? { ...model, gear } : model));
+	}
+
+	/**
+	 * Amp or pedal, for a model kept before that was: from TONE3000's own label, then the
+	 * file's, then where it's been plugged in. Worked out once, and kept with the file.
+	 */
+	async #sortModel(model: RigFile): Promise<RigFile> {
+		if (model.gear) return model;
+		let gear: ModelSlot | null = null;
+		if (model.source) gear = model.source.gear === 'pedal' ? 'pedal' : 'amp';
+		else {
+			const bytes = await getRigFileBytes('models', model.id);
+			gear = bytes ? (readNamModel(new TextDecoder().decode(bytes))?.gear ?? null) : null;
+		}
+		if (!gear) {
+			const uses = [this.settings, ...this.presets];
+			const asPedal = uses.some((use) => use.pedalId === model.id);
+			const asAmp = uses.some((use) => use.modelId === model.id);
+			gear = asPedal && !asAmp ? 'pedal' : 'amp';
+		}
+		await updateRigFile('models', model.id, { gear });
+		return { ...model, gear };
 	}
 
 	async selectModel(id: string | null) {
@@ -1096,6 +1226,38 @@ class Rig {
 	setMasterDb(masterDb: number) {
 		this.#updateSetup({ masterDb });
 		if (this.#graph) this.#applyAmpGain(this.#graph);
+	}
+
+	setDriveDb(driveDb: number) {
+		this.#updateSetup({ driveDb });
+		if (this.#graph) this.#applyDrive(this.#graph);
+	}
+
+	setToneOn(toneOn: boolean) {
+		this.#updateSetup({ toneOn });
+		if (this.#graph) this.#applyTone(this.#graph);
+	}
+
+	/** Turning a tone knob is asking to hear it, so it switches the tone stack on */
+	setTone(band: ToneBand, value: number) {
+		const at = TONE_BANDS.indexOf(band);
+		const clean = Math.min(TONE.max, Math.max(TONE.min, Math.round(value * 20) / 20));
+		this.#updateSetup({
+			toneOn: true,
+			tone: this.setup.tone.map((was, index) => (index === at ? clean : was))
+		});
+		if (this.#graph) this.#applyTone(this.#graph);
+	}
+
+	setGateOn(gateOn: boolean) {
+		this.#updateSetup({ gateOn });
+		if (this.#graph) this.#applyGate(this.#graph);
+	}
+
+	/** Like a tone knob, turning it switches the gate on */
+	setGateDb(gateDb: number) {
+		this.#updateSetup({ gateDb, gateOn: true });
+		if (this.#graph) this.#applyGate(this.#graph);
 	}
 
 	async removeModel(id: string) {
@@ -1277,7 +1439,10 @@ class Rig {
 
 	async #refreshFiles() {
 		try {
-			const [models, irs] = await Promise.all([listRigFiles('models'), listRigFiles('irs')]);
+			const [kept, irs] = await Promise.all([listRigFiles('models'), listRigFiles('irs')]);
+			const models: RigFile[] = [];
+			// One at a time: a model can be megabytes, and this only happens once for each
+			for (const model of kept) models.push(await this.#sortModel(model).catch(() => model));
 			this.models = models;
 			this.irs = irs;
 			const { modelId, pedalId, setups } = this.settings;
@@ -1336,6 +1501,8 @@ class Rig {
 			this.#graph = buildGraph(ctx, stream, this.channelCount, this.setup);
 			this.#graph.level.gain.value = this.#headphoneLevel();
 			this.#connectChannel();
+			this.#applyTone(this.#graph);
+			this.#applyGate(this.#graph);
 			track.addEventListener('ended', () => {
 				if (this.#stream !== stream) return;
 				this.stop();
@@ -1380,6 +1547,10 @@ class Rig {
 		this.peakDb = -Infinity;
 		this.outDb = -Infinity;
 		this.limiting = false;
+		this.gateShut = false;
+		this.spectrum = [];
+		this.thump = 0;
+		this.#forgetGuitar();
 		this.latencyMs = null;
 		this.sampleRate = null;
 		this.tuning = null;
@@ -1391,6 +1562,53 @@ class Rig {
 		if (!graph) return;
 		graph.splitter.disconnect();
 		graph.splitter.connect(graph.input, Math.min(this.setup.channel, this.channelCount - 1));
+		// Another channel is another guitar
+		this.#forgetGuitar();
+	}
+
+	#forgetGuitar() {
+		this.#guitar = new GuitarTone();
+		this.guitarCurve = null;
+	}
+
+	/** A real amp brings its own tone stack, so this one is NAM's */
+	#applyTone(graph: Graph) {
+		const { tone, toneOn } = this.setup;
+		const on = toneOn && this.settings.mode === 'nam';
+		graph.tone.forEach((filter, band) => this.#ramp(filter.gain, on ? toneToDb(tone[band]) : 0));
+	}
+
+	/**
+	 * Tell the gate where to open, or to stay open. It's put in the chain the first time
+	 * it's wanted; the key is taken from the meter's analyser, for the reason the tuner is.
+	 */
+	#applyGate(graph: Graph) {
+		const ctx = this.#ctx;
+		if (!ctx || (!graph.gate && !this.setup.gateOn)) return;
+		graph.gate ??= (async () => {
+			await ctx.audioWorklet.addModule(gateUrl);
+			const node = new AudioWorkletNode(ctx, 'rig-gate', { numberOfInputs: 2 });
+			node.port.onmessage = (event: MessageEvent<boolean>) => {
+				if (ctx === this.#ctx) this.gateShut = event.data;
+			};
+			graph.ampOut.disconnect();
+			graph.ampOut.connect(node, 0, 0).connect(graph.tone[0]);
+			graph.analyser.connect(node, 0, 1);
+			return node;
+		})();
+		graph.gate.then(
+			(node) => {
+				// The knob as it is now: it may have moved while the gate was loading
+				if (ctx === this.#ctx) {
+					node.port.postMessage(this.setup.gateOn ? this.setup.gateDb : null);
+				}
+			},
+			() => {
+				if (ctx !== this.#ctx) return;
+				graph.gate = null;
+				this.error = "Couldn't start the gate. Turn the rig off and on to try again.";
+			}
+		);
 	}
 
 	/** The engine loads only when a model is first used: it's half a megabyte of wasm */
@@ -1437,7 +1655,14 @@ class Rig {
 		graph.input.connect(pedal ?? graph.pedalOut);
 		graph.pedalOut.disconnect();
 		graph.pedalOut.connect(graph.amp ?? graph.ampOut);
-		this.#ramp(graph.pedalOut.gain, pedal ? dbToGain(this.settings.pedalDb) : 1);
+		this.#applyDrive(graph);
+	}
+
+	/** What hits the amp model: the pedal's Boost while it's in, and the amp's own Gain */
+	#applyDrive(graph: Graph) {
+		const boostDb = this.settings.pedalOn && graph.pedal ? this.settings.pedalDb : 0;
+		const driveDb = graph.amp ? this.setup.driveDb : 0;
+		this.#ramp(graph.pedalOut.gain, dbToGain(boostDb + driveDb));
 	}
 
 	/** The model's loudness trim and Master together. The real amp has neither. */
@@ -1599,6 +1824,31 @@ class Rig {
 		shares.forEach((share, slot) => this.#ramp(graph.irGains[slot].gain, share));
 	}
 
+	/** For the Rig page's display: what's coming out, and what the guitar sounds like going in */
+	#readScope(graph: Graph, ctx: AudioContext) {
+		graph.scopeAnalyser.getFloatFrequencyData(graph.scopeBins);
+		const now = spectrumAt(graph.scopeBins, ctx.sampleRate, graph.scopeAnalyser.fftSize);
+		const before = this.spectrum;
+		this.spectrum = now.map((db, i) => Math.max(db, (before[i] ?? -140) - SPECTRUM_FALL_DB));
+
+		const level = blockPeakDb(graph.outSamples);
+		const push = Number.isFinite(level) ? Math.min(1, Math.max(0, (level + 48) / 42)) : 0;
+		this.thump += (push - this.thump) * (push > this.thump ? 0.6 : 0.1);
+
+		// With a real amp, what comes in is the amp, so there's no guitar to draw
+		if (this.settings.mode !== 'nam' || this.tunerOn || ++this.#scopeLook % 2 !== 0) return;
+		const analyser = graph.tunerAnalyser;
+		analyser.getFloatTimeDomainData(graph.tunerSamples);
+		let squares = 0;
+		for (const sample of graph.tunerSamples) squares += sample * sample;
+		// Judged on the guitar itself, wherever the input gain is set
+		const levelDb = 10 * Math.log10(squares / graph.tunerSamples.length) - this.setup.inputDb;
+		const bins = new Float32Array(analyser.frequencyBinCount);
+		analyser.getFloatFrequencyData(bins);
+		this.#guitar.feed(bins, levelDb, ctx.sampleRate, analyser.fftSize);
+		this.guitarCurve = this.#guitar.curve;
+	}
+
 	#tick = () => {
 		const graph = this.#graph;
 		const ctx = this.#ctx;
@@ -1616,6 +1866,11 @@ class Rig {
 		graph.outAnalyser.getFloatTimeDomainData(graph.outSamples);
 		this.outDb = meterFall(this.outDb, blockPeakDb(graph.outSamples));
 		this.limiting = graph.limiter.reduction < LIMITING_DB;
+
+		if (this.scopes > 0 && now - this.#lastScope >= SCOPE_EVERY_MS) {
+			this.#lastScope = now;
+			this.#readScope(graph, ctx);
+		}
 
 		if (this.tunerOn && ++this.#tunerFrame % TUNER_EVERY_FRAMES === 0) {
 			graph.tunerAnalyser.getFloatTimeDomainData(graph.tunerSamples);

@@ -64,3 +64,8 @@ export function describeTuning(note: { name: string; octave: number; cents: numb
 	if (Math.abs(note.cents) <= IN_TUNE_CENTS) return `${name}, in tune`;
 	return `${name}, ${Math.abs(note.cents)} cents ${note.cents < 0 ? 'flat' : 'sharp'}`;
 }
+
+/** A meter's level in words: blank while it's off, or too quiet to show on the meter */
+export function formatMeter(db: number, live: boolean): string {
+	return live && db > METER_FLOOR_DB ? String(Math.round(db)) : '--';
+}

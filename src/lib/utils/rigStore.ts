@@ -12,6 +12,9 @@ const DB_VERSION = 2;
 
 export type RigFileKind = 'irs' | 'models';
 
+/** Which of NAM mode's two models: the amp, or the pedal in front of it */
+export type ModelSlot = 'amp' | 'pedal';
+
 /** Cab IRs are a few KB to a few hundred; this still allows a long room IR */
 export const MAX_IR_BYTES = 2_000_000;
 /** A standard NAM model is a few hundred KB of JSON; A2 models carry more */
@@ -38,6 +41,8 @@ export interface RigFile {
 	name: string;
 	/** Bytes kept in this browser */
 	size: number;
+	/** For models: a capture of an amp or of a pedal, which is the menu it's listed in */
+	gear?: ModelSlot;
 	/** Only for files from TONE3000 */
 	source?: RigFileSource;
 	/** The account this IR is kept with, once it has synced */
@@ -89,10 +94,11 @@ export async function listRigFiles(kind: RigFileKind): Promise<RigFile[]> {
 	const all = await run<StoredFile[]>(kind, 'readonly', (store) => store.getAll());
 	return all
 		.sort((a, b) => a.addedAt - b.addedAt)
-		.map(({ id, name, bytes, source, owner }) => ({
+		.map(({ id, name, bytes, gear, source, owner }) => ({
 			id,
 			name,
 			size: bytes.byteLength,
+			...(gear ? { gear } : {}),
 			...(source ? { source } : {}),
 			...(owner ? { owner } : {})
 		}));
@@ -112,12 +118,13 @@ export async function saveRigFile(
 	name: string,
 	bytes: ArrayBuffer,
 	source?: RigFileSource,
-	synced?: { id: string; owner: string }
+	{ synced, gear }: { synced?: { id: string; owner: string }; gear?: ModelSlot } = {}
 ): Promise<RigFile> {
 	const file: RigFile = {
 		id: synced?.id ?? crypto.randomUUID(),
 		name,
 		size: bytes.byteLength,
+		...(gear ? { gear } : {}),
 		...(source ? { source } : {}),
 		...(synced ? { owner: synced.owner } : {})
 	};
@@ -134,7 +141,7 @@ export function renameRigFile(kind: RigFileKind, id: string, name: string): Prom
 export async function updateRigFile(
 	kind: RigFileKind,
 	id: string,
-	patch: { name?: string; owner?: string }
+	patch: { name?: string; owner?: string; gear?: ModelSlot }
 ): Promise<void> {
 	const db = await openDb();
 	return new Promise((resolve, reject) => {
@@ -167,17 +174,22 @@ export function rigFileName(fileName: string): string {
 
 /**
  * A first check before keeping a file: every .nam is JSON naming its architecture.
- * The engine is the real test (A2 models nest their weights differently).
+ * The engine is the real test (A2 models nest their weights differently). Null when it
+ * isn't one. `gear` is what the file says it's a capture of, and plenty don't say.
  */
-export function looksLikeNamModel(json: string): boolean {
+export function readNamModel(json: string): { gear: ModelSlot | null } | null {
 	try {
 		const parsed: unknown = JSON.parse(json);
-		return (
-			!!parsed &&
-			typeof parsed === 'object' &&
-			typeof (parsed as { architecture?: unknown }).architecture === 'string'
-		);
+		if (!parsed || typeof parsed !== 'object') return null;
+		const { architecture, metadata } = parsed as {
+			architecture?: unknown;
+			metadata?: { gear_type?: unknown } | null;
+		};
+		if (typeof architecture !== 'string') return null;
+		const type = metadata?.gear_type;
+		// The rest ("amp", "amp_cab", "pedal_amp", "preamp"…) all have an amp in them
+		return { gear: typeof type !== 'string' || !type ? null : type === 'pedal' ? 'pedal' : 'amp' };
 	} catch {
-		return false;
+		return null;
 	}
 }

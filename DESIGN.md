@@ -240,7 +240,16 @@ Rows, not a card: hairline dividers on the page, with titles aligned to the head
 
 ### The Page Frame
 
-Every app page runs the full width of its content area, with the same gutters: the `page-frame` utility in `src/routes/layout.css` (1rem on a phone, 2rem from `md` up). No page sets a max-width of its own. Readability is kept inside the frame instead: prose stops at `max-w-prose`, form fields stay sized to what they hold, and pages of stacked sections (Settings, Help) flow into columns rather than stretch. Exceptions are the screens that aren't content pages: the shed screens and print editor frame themselves, and sign-in, invites, errors, the public share sheet and the landing page keep their own composition.
+Every app page runs the full width of its content area, with the same gutters: the `page-frame` utility in `src/routes/layout.css` (1rem on a phone, 2rem from `md` up). No page sets a max-width of its own. Readability is kept inside the frame instead: prose stops at `max-w-prose`, form fields stay sized to what they hold, and pages of stacked sections (Settings, Help) flow into columns rather than stretch. Exceptions are the screens that aren't content pages: the shed screens, the Rig page and the print editor frame themselves, and sign-in, invites, errors, the public share sheet and the landing page keep their own composition.
+
+### The Rig Window
+
+The Rig page (`/rig`) is the one screen that steps out of The Backline's palette. It's a plugin's window, because that's the instrument a guitarist already knows how to read, and it matches the rig in Pete's Mac app. It is dark in both themes, edge to edge, and built from its own `--color-fab-*` tokens in `layout.css`: graphite chrome over a near-black display.
+
+- **Color is a legend.** Yellow is what's being shaped (the EQ curve, the mode, the amp), teal the cab and what's heard, pink the guitar, orange the pedal, green the input. Each tone band has one color, shared by its knob, its dot and its shape on the display, so a hue always means the same control. These colors never leave this window.
+- **Same rules otherwise.** Klima and Cartridge only, the Label idiom for names over knobs, the Limelight focus outline, 44px touch targets, and nothing glows unless it's live or in hand. Under reduced motion the speaker holds still.
+- **The picture is the control.** A dot on the display and its knob are one setting, and a curve is only drawn if it's worked out from the real filter.
+- The library under the window, and the rig panel on the shed screens, are ordinary app surfaces.
 
 ## 6. Do's and Don'ts
 

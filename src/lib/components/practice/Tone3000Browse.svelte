@@ -20,10 +20,12 @@
 	 * Their terms ask for the logo at the way in, and the creator, gear, format and
 	 * license wherever a tone is shown.
 	 */
-	let { kind, slot = 0 }: { kind: T3kKind; /** For IRs: the first or the second */ slot?: IrSlot } =
-		$props();
+	let {
+		kind,
+		irSlot = 0
+	}: { kind: T3kKind; /** For IRs: the first or the second */ irSlot?: IrSlot } = $props();
 
-	let mine = $derived(tone3000.kind === kind && tone3000.slot === slot);
+	let mine = $derived(tone3000.kind === kind && tone3000.slot === irSlot);
 	let status = $derived(mine ? tone3000.status : 'idle');
 	let tone = $derived(mine ? tone3000.tone : null);
 	let image = $derived(httpsUrl(tone?.images?.[0]));
@@ -48,10 +50,10 @@
 					? 'amps'
 					: kind === 'pedal'
 						? 'pedals'
-						: slot === 1
+						: irSlot === 1
 							? 'a second cab IR'
 							: 'cab IRs'}"
-				onclick={() => tone3000.browse(kind, slot)}
+				onclick={() => tone3000.browse(kind, irSlot)}
 			>
 				Browse
 				<img src={logo} alt="" width="92" height="14" class="h-3.5 w-auto" />

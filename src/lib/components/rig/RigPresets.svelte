@@ -2,7 +2,6 @@
 	import {
 		field,
 		fieldLabel,
-		panel,
 		panelFooter,
 		panelRows,
 		primaryButton,
@@ -16,7 +15,8 @@
 	 * Saved rigs: whatever is dialed in, kept under a name, and one tap to get back.
 	 * Each carries its mode, so a real-amp sound and a NAM sound sit in the same list.
 	 * Saving under a name that's taken saves over it, which is how one gets updated:
-	 * load it, change it, and the button here reads Update.
+	 * load it, change it, and the button here reads Update. It opens from the middle of
+	 * the bar across the Rig page.
 	 */
 	let { onremove }: { onremove: (preset: RigPreset) => void } = $props();
 
@@ -86,13 +86,14 @@
 
 <section aria-labelledby="saved-rigs-heading" class="min-w-0">
 	<h2 id="saved-rigs-heading" class={sectionHeading}>Saved rigs</h2>
-	<div class="{panel} mt-2">
+	<!-- Edge to edge in its menu: the menu is the panel -->
+	<div class="-mx-3 mt-2 -mb-3">
 		{#if rig.presets.length > 0}
 			<ul class={panelRows} aria-label="Saved rigs">
 				{#each rig.presets as preset (preset.id)}
 					{@const loaded = preset.id === rig.activePresetId}
 					<li
-						class="flex items-center gap-1 pr-2 first:rounded-t-xl {loaded
+						class="flex items-center gap-1 pr-2 {loaded
 							? 'bg-surface-100 dark:bg-surface-700/60'
 							: ''}"
 					>
@@ -183,7 +184,7 @@
 				{/each}
 			</ul>
 		{:else}
-			<p class="px-4 pt-3.5 pb-1 text-sm text-surface-500 dark:text-surface-300">
+			<p class="px-4 pt-1 pb-1 text-sm text-surface-500 dark:text-surface-300">
 				Dial in a sound, then save it here. Each saved rig keeps its mode, amp model, IR and knobs,
 				so swapping sounds is one tap.
 			</p>
@@ -191,9 +192,7 @@
 
 		<form
 			onsubmit={save}
-			class="flex flex-wrap items-end gap-2 rounded-b-xl p-4 {rig.presets.length > 0
-				? panelFooter
-				: ''}"
+			class="flex flex-wrap items-end gap-2 p-4 {rig.presets.length > 0 ? panelFooter : ''}"
 		>
 			<label class="min-w-32 flex-1">
 				<span class={fieldLabel}>Save what's dialed in</span>

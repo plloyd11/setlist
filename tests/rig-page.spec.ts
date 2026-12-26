@@ -19,6 +19,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { createSong } from './helpers/factories';
 import { cleanupRigIrs, safeDelete } from './helpers/cleanup';
+import { chooseRigInput, openSavedRigs, pickRigFile, rigFile, rigWindow } from './helpers/rig';
 import { fakeTone3000, T3K } from './helpers/tone3000';
 
 test.use({
@@ -38,17 +39,8 @@ function toAccount(url: URL): boolean {
 	);
 }
 
-function board(page: Page) {
-	return page.getByRole('region', { name: 'Rig', exact: true });
-}
-
-async function chooseInput(page: Page) {
-	const input = board(page).getByRole('combobox', { name: 'Input', exact: true });
-	await expect(input).toBeVisible();
-	const deviceId = await input.locator('option:not([disabled])').first().getAttribute('value');
-	expect(deviceId).toBeTruthy();
-	await input.selectOption(deviceId!);
-}
+const board = rigWindow;
+const chooseInput = chooseRigInput;
 
 test.describe('Rig page', () => {
 	// Uploaded IRs follow the account, and a worker's tests share one: start each clean
@@ -69,21 +61,21 @@ test.describe('Rig page', () => {
 			const status = rig.getByTestId('rig-status');
 			await expect(status).toHaveText('Choose an input to get going.');
 			await chooseInput(page);
-			await expect(status).toHaveText('Ready. Turn Monitor on and play.');
+			await expect(status).toHaveText('Ready. Switch the rig on and play.');
 
 			// The real amp's chain has no amp unit; its cab takes an IR
 			await expect(rig.getByRole('group', { name: 'Amp', exact: true })).toHaveCount(0);
-			const ir = rig.getByRole('combobox', { name: 'Cab IR', exact: true });
+			const ir = rigFile(page, 'Cab IR');
 			await rig.getByLabel('Cab IR file').setInputFiles(IR_FIXTURE);
-			await expect(ir.locator('option:checked')).toHaveText('sample');
+			await expect(ir).toHaveAccessibleName('Cab IR: sample');
 
 			// Live: the footer says so, with the readings the browser gives
 			const monitor = rig.getByRole('button', { name: 'Monitor' });
 			await monitor.click();
 			await expect(monitor).toHaveAttribute('aria-pressed', 'true');
 			await expect(status).toHaveText('Live.');
-			await expect(rig.getByText(/^\d+ ms$/)).toBeVisible();
-			await expect(rig.getByText(/^[\d.]+ kHz$/)).toBeVisible();
+			await expect(rig.getByTestId('rig-latency')).toBeVisible();
+			await expect(rig.getByTestId('rig-rate')).toHaveText(/^[\d.]+ kHz$/);
 
 			// This page has the switch, so the app's "Rig on" chip stays away until it's left.
 			// The chip leads back here, still live.
@@ -100,7 +92,7 @@ test.describe('Rig page', () => {
 			await expect(rigOn).toHaveCount(0);
 
 			// Save what's dialed in
-			const saved = page.getByRole('region', { name: 'Saved rigs' });
+			const saved = await openSavedRigs(page);
 			const name = saved.getByLabel("Save what's dialed in");
 			await name.fill('Crunch');
 			await saved.getByRole('button', { name: 'Save', exact: true }).click();
@@ -113,6 +105,7 @@ test.describe('Rig page', () => {
 			await level.focus();
 			await page.keyboard.press('ArrowUp');
 			await expect(level).toHaveAttribute('aria-valuetext', '31%');
+			await openSavedRigs(page);
 			await expect(crunch).toHaveAttribute('aria-pressed', 'false');
 			await saved.getByRole('button', { name: 'Update', exact: true }).click();
 			await expect(crunch).toHaveAttribute('aria-pressed', 'true');
@@ -121,11 +114,12 @@ test.describe('Rig page', () => {
 			// A NAM rig beside it: its own amp model, gain and (no) IR
 			const namMode = rig.getByRole('button', { name: 'NAM', exact: true });
 			await namMode.click();
-			await expect(crunch).toHaveAttribute('aria-pressed', 'false');
-			const model = rig.getByRole('combobox', { name: 'Amp model', exact: true });
+			const model = rigFile(page, 'Amp model');
 			await rig.getByLabel('Amp model file').setInputFiles(MODEL_FIXTURE);
-			await expect(model.locator('option:checked')).toHaveText('sample');
-			await expect(rig.getByText('Loading the model…')).toHaveCount(0, { timeout: 10_000 });
+			await expect(model).toHaveAccessibleName('Amp model: sample');
+			await expect(status).toHaveText('Live.', { timeout: 10_000 });
+			await openSavedRigs(page);
+			await expect(crunch).toHaveAttribute('aria-pressed', 'false');
 			await name.fill('Direct');
 			await saved.getByRole('button', { name: 'Save', exact: true }).click();
 			const direct = saved.getByRole('button', { name: 'Load Direct' });
@@ -139,7 +133,7 @@ test.describe('Rig page', () => {
 				'true'
 			);
 			await expect(level).toHaveAttribute('aria-valuetext', '31%');
-			await expect(ir.locator('option:checked')).toHaveText('sample');
+			await expect(ir).toHaveAccessibleName('Cab IR: sample');
 			await expect(monitor).toHaveAttribute('aria-pressed', 'true');
 			await expect(crunch).toContainText('Real amp · sample');
 
@@ -170,26 +164,19 @@ test.describe('Rig page', () => {
 			).toHaveText('sample');
 			await panel.getByRole('link', { name: 'Open rig' }).click();
 			await expect(page).toHaveURL(/\/rig\?from=/);
-			await expect(
-				page
-					.getByRole('region', { name: 'Saved rigs' })
-					.getByRole('button', { name: 'Load Direct' })
-			).toHaveAttribute('aria-pressed', 'true');
+			await expect(rig.getByRole('button', { name: 'Saved rigs: Direct' })).toBeVisible();
 			await page.getByRole('link', { name: 'Back to practice' }).click();
 			await expect(page).toHaveURL(new RegExp(`/songs/${song.id}/practice$`));
 
 			// Removing a saved rig asks first, and leaves its files in the library
 			await page.goto('/rig');
-			await page
-				.getByRole('region', { name: 'Saved rigs' })
-				.getByRole('button', { name: 'Remove Direct' })
-				.click();
+			await openSavedRigs(page);
+			await saved.getByRole('button', { name: 'Remove Direct' }).click();
 			const dialog = page.getByRole('dialog');
 			await expect(dialog).toContainText('Remove Direct?');
 			await dialog.getByRole('button', { name: 'Remove' }).click();
-			await expect(
-				page.getByRole('region', { name: 'Saved rigs' }).getByRole('listitem')
-			).toHaveCount(1);
+			await openSavedRigs(page);
+			await expect(saved.getByRole('listitem')).toHaveCount(1);
 			await expect(
 				page.getByRole('region', { name: 'NAM models' }).getByRole('listitem')
 			).toHaveCount(1);
@@ -205,7 +192,7 @@ test.describe('Rig page', () => {
 		await chooseInput(page);
 		const rig = board(page);
 		const irs = page.getByRole('region', { name: 'Cab IRs' });
-		const ir = rig.getByRole('combobox', { name: 'Cab IR', exact: true });
+		const ir = rigFile(page, 'Cab IR');
 		const wav = readFileSync(IR_FIXTURE);
 
 		// A batch is kept without being chosen, and what isn't a model or an IR is named
@@ -218,12 +205,12 @@ test.describe('Rig page', () => {
 		await expect(rig.getByRole('alert')).toContainText(
 			"notes.txt isn't a .nam model or a .wav IR."
 		);
-		await expect(ir).toHaveValue('');
+		await expect(ir).toHaveAccessibleName('Cab IR: No IR');
 
 		// Use puts one in the chain
 		const v30 = irs.getByRole('listitem').filter({ hasText: 'V30 SM57' });
 		await v30.getByRole('button', { name: 'Use: V30 SM57' }).click();
-		await expect(ir.locator('option:checked')).toHaveText('V30 SM57');
+		await expect(ir).toHaveAccessibleName('Cab IR: V30 SM57');
 		await expect(v30).toContainText('In use');
 
 		// Files dropped anywhere on the page land here too: a model, by its extension.
@@ -247,18 +234,19 @@ test.describe('Rig page', () => {
 		await v30.getByRole('button', { name: 'Rename V30 SM57' }).click();
 		await irs.getByLabel('New name for V30 SM57').fill('Mesa 4x12');
 		await page.keyboard.press('Enter');
-		await expect(ir.locator('option:checked')).toHaveText('Mesa 4x12');
+		await expect(ir).toHaveAccessibleName('Cab IR: Mesa 4x12');
 		await page.reload();
-		await expect(ir.locator('option:checked')).toHaveText('Mesa 4x12');
+		await expect(ir).toHaveAccessibleName('Cab IR: Mesa 4x12');
 		await expect(irs.getByRole('listitem')).toHaveCount(2);
 
 		// Removing asks first, says which saved rigs it touches, and comes out of them
-		const saved = page.getByRole('region', { name: 'Saved rigs' });
+		const saved = await openSavedRigs(page);
 		await saved.getByLabel("Save what's dialed in").fill('Clean');
 		await saved.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(saved.getByRole('button', { name: 'Load Clean' })).toContainText(
 			'Real amp · Mesa 4x12'
 		);
+		await page.keyboard.press('Escape');
 		const mesa = irs.getByRole('listitem').filter({ hasText: 'Mesa 4x12' });
 		await expect(mesa).toContainText('1 saved rig');
 		await mesa.getByRole('button', { name: 'Remove Mesa 4x12' }).click();
@@ -269,10 +257,12 @@ test.describe('Rig page', () => {
 		await mesa.getByRole('button', { name: 'Remove Mesa 4x12' }).click();
 		await dialog.getByRole('button', { name: 'Remove' }).click();
 		await expect(irs.getByRole('listitem')).toHaveCount(1);
-		await expect(ir).toHaveValue('');
+		await expect(ir).toHaveAccessibleName('Cab IR: No IR');
+		await openSavedRigs(page);
 		await expect(saved.getByRole('button', { name: 'Load Clean' })).toContainText(
 			'Real amp · No IR'
 		);
+		await page.keyboard.press('Escape');
 
 		// The model is offered for NAM, and using it goes there
 		await models.getByRole('button', { name: 'Use in NAM: Dropped Plexi' }).click();
@@ -280,9 +270,7 @@ test.describe('Rig page', () => {
 			'aria-pressed',
 			'true'
 		);
-		await expect(
-			rig.getByRole('combobox', { name: 'Amp model', exact: true }).locator('option:checked')
-		).toHaveText('Dropped Plexi');
+		await expect(rigFile(page, 'Amp model')).toHaveAccessibleName('Amp model: Dropped Plexi');
 	});
 
 	test('a second IR blends with the first, and the blend is part of the rig', async ({
@@ -295,15 +283,15 @@ test.describe('Rig page', () => {
 			await page.goto('/rig');
 			await chooseInput(page);
 			const rig = board(page);
-			const first = rig.getByRole('combobox', { name: 'Cab IR', exact: true });
-			const second = rig.getByRole('combobox', { name: 'Second IR', exact: true });
-			const blend = rig.getByRole('slider', { name: 'Blend' });
+			const first = rigFile(page, 'Cab IR');
+			const second = rigFile(page, 'Second IR');
+			const blend = rig.getByRole('slider', { name: 'Mix', exact: true });
 
 			// One IR is the whole sound: there's nothing to blend yet
 			await rig
 				.getByLabel('Cab IR file')
 				.setInputFiles({ name: 'V30 SM57.wav', mimeType: 'audio/wav', buffer: wav });
-			await expect(first.locator('option:checked')).toHaveText('V30 SM57');
+			await expect(first).toHaveAccessibleName('Cab IR: V30 SM57');
 			await expect(blend).toHaveAttribute('aria-disabled', 'true');
 			await expect(blend).toHaveAttribute('aria-valuetext', 'Off');
 
@@ -311,8 +299,8 @@ test.describe('Rig page', () => {
 			await rig
 				.getByLabel('Second IR file')
 				.setInputFiles({ name: 'V30 R121.wav', mimeType: 'audio/wav', buffer: wav });
-			await expect(second.locator('option:checked')).toHaveText('V30 R121');
-			await expect(first.locator('option:checked')).toHaveText('V30 SM57');
+			await expect(second).toHaveAccessibleName('Second IR: V30 R121');
+			await expect(first).toHaveAccessibleName('Cab IR: V30 SM57');
 			await expect(blend).toHaveAttribute('aria-disabled', 'false');
 			await expect(blend).toHaveAttribute('aria-valuetext', '50 / 50');
 
@@ -324,22 +312,22 @@ test.describe('Rig page', () => {
 			await page.keyboard.press('ArrowUp');
 			await page.keyboard.press('ArrowUp');
 			await expect(blend).toHaveAttribute('aria-valuetext', '40 / 60');
-			await expect(rig.getByText('mostly the second')).toBeVisible();
+			await expect(rig.getByRole('img', { name: 'Cab: two IRs, 40 to 60' })).toBeVisible();
 			await expect(rig.getByRole('alert')).toHaveCount(0);
 
 			// Both IRs and the blend are part of a saved rig
-			const saved = page.getByRole('region', { name: 'Saved rigs' });
+			const saved = await openSavedRigs(page);
 			await saved.getByLabel("Save what's dialed in").fill('Two mics');
 			await saved.getByRole('button', { name: 'Save', exact: true }).click();
 			const twoMics = saved.getByRole('button', { name: 'Load Two mics' });
 			await expect(twoMics).toContainText('Real amp · V30 SM57 + V30 R121');
 			await expect(twoMics).toHaveAttribute('aria-pressed', 'true');
-			await page.keyboard.press('Tab');
+			await page.keyboard.press('Escape');
 			await blend.focus();
 			await page.keyboard.press('ArrowDown');
-			await expect(twoMics).toHaveAttribute('aria-pressed', 'false');
+			await expect(rig.getByRole('button', { name: 'Saved rigs: Unsaved rig' })).toBeVisible();
 			await page.keyboard.press('ArrowUp');
-			await expect(twoMics).toHaveAttribute('aria-pressed', 'true');
+			await expect(rig.getByRole('button', { name: 'Saved rigs: Two mics' })).toBeVisible();
 
 			// The practice panel shows the second IR and the blend once there is one
 			// (under All controls), and can drop it
@@ -358,10 +346,10 @@ test.describe('Rig page', () => {
 
 			// An IR sits in one place: choosing the second as the first moves it
 			await page.goto('/rig');
-			await second.selectOption({ label: 'V30 R121' });
+			await pickRigFile(page, 'Second IR', 'V30 R121');
 			await expect(blend).toHaveAttribute('aria-disabled', 'false');
-			await first.selectOption({ label: 'V30 R121' });
-			await expect(second).toHaveValue('');
+			await pickRigFile(page, 'Cab IR', 'V30 R121');
+			await expect(second).toHaveAccessibleName('Second IR: No second IR');
 			await expect(blend).toHaveAttribute('aria-disabled', 'true');
 		} finally {
 			await safeDelete('songs', song.id);
@@ -375,7 +363,7 @@ test.describe('Rig page', () => {
 	}) => {
 		await page.goto('/rig');
 		await chooseInput(page);
-		const cabIr = (on: Page) => board(on).getByRole('combobox', { name: 'Cab IR', exact: true });
+		const cabIr = (on: Page) => rigFile(on, 'Cab IR');
 		const irs = page.getByRole('region', { name: 'Cab IRs' });
 		await board(page)
 			.getByLabel('Cab IR file')
@@ -403,7 +391,7 @@ test.describe('Rig page', () => {
 
 			// It's the real file: it goes into the chain there
 			await otherRow.getByRole('button', { name: 'Use: Synced V30' }).click();
-			await expect(cabIr(other).locator('option:checked')).toHaveText('Synced V30');
+			await expect(cabIr(other)).toHaveAccessibleName('Cab IR: Synced V30');
 
 			// A rename there reaches the first device, where it's still the chosen IR
 			await otherRow.getByRole('button', { name: 'Rename Synced V30' }).click();
@@ -413,7 +401,7 @@ test.describe('Rig page', () => {
 				otherIrs.getByRole('listitem').filter({ hasText: 'Roadcase V30' })
 			).toBeVisible();
 			await page.reload();
-			await expect(cabIr(page).locator('option:checked')).toHaveText('Roadcase V30', {
+			await expect(cabIr(page)).toHaveAccessibleName('Cab IR: Roadcase V30', {
 				timeout: 10_000
 			});
 
@@ -425,7 +413,7 @@ test.describe('Rig page', () => {
 			await expect(otherIrs.getByRole('listitem')).toHaveCount(0);
 			await page.reload();
 			await expect(irs.getByRole('listitem')).toHaveCount(0, { timeout: 10_000 });
-			await expect(cabIr(page)).toHaveValue('');
+			await expect(cabIr(page)).toHaveAccessibleName('Cab IR: No IR');
 		} finally {
 			await context.close();
 		}
@@ -469,9 +457,8 @@ test.describe('Rig page', () => {
 		await expect(rig.getByText('NAM', { exact: true })).toBeVisible();
 		await expect(rig.getByRole('button', { name: 'Monitor' })).toHaveCount(0);
 
-		// The library and saved rigs don't wait on an input
+		// The library doesn't wait on an input
 		await expect(page.getByRole('region', { name: 'Cab IRs' })).toBeVisible();
-		await expect(page.getByRole('region', { name: 'Saved rigs' })).toBeVisible();
 
 		// Refused: it says where to allow it, and the button is there to try again
 		await choose.click();
@@ -483,10 +470,11 @@ test.describe('Rig page', () => {
 			(window as unknown as { rigAccess: { refuse: boolean } }).rigAccess.refuse = false;
 		});
 		await choose.click();
+		await expect(rig.getByText('Plug in and play')).toHaveCount(0);
+		await choose.click();
 		const input = rig.getByRole('combobox', { name: 'Input', exact: true });
 		await expect(input).toBeVisible();
 		await expect(input.locator('option:not([disabled])').first()).not.toHaveText('Unnamed input');
-		await expect(rig.getByText('Plug in and play')).toHaveCount(0);
 		await expect(rig.getByRole('alert')).toHaveCount(0);
 		await expect(rig.getByTestId('rig-status')).toHaveText('Choose an input to get going.');
 	});
@@ -498,33 +486,34 @@ test.describe('Rig page', () => {
 		await chooseInput(page);
 		const rig = board(page);
 		const status = rig.getByTestId('rig-status');
-		const inputReading = rig.getByTestId('rig-input-meter').getByTestId('rig-meter-reading');
-		const outputReading = rig.getByTestId('rig-output-meter').getByTestId('rig-meter-reading');
-		const dark = /^--\s*dB$/;
-		const reading = /^-?\d+\s*dB$/;
-		await expect(inputReading).toHaveText(dark);
-		await expect(outputReading).toHaveText(dark);
+		// The meters are pictures, so they carry their level in an attribute
+		const inputReading = rig.getByTestId('rig-input-meter').locator('[data-reading]');
+		const outputReading = rig.getByTestId('rig-output-meter').locator('[data-reading]');
+		const dark = '--';
+		const reading = /^-?\d+$/;
+		await expect(inputReading).toHaveAttribute('data-reading', dark);
+		await expect(outputReading).toHaveAttribute('data-reading', dark);
 
 		// NAM with nothing to model with says so, before and after going live
 		await rig.getByRole('button', { name: 'NAM', exact: true }).click();
-		await expect(status).toHaveText('Pick an amp model, then turn Monitor on.');
+		await expect(status).toHaveText('Pick an amp model, then switch the rig on.');
 		const monitor = rig.getByRole('button', { name: 'Monitor' });
 		await monitor.click();
 		await expect(monitor).toHaveAttribute('aria-pressed', 'true');
 		await expect(status).toHaveText("Live, with no amp model: that's your guitar dry.");
 
 		// Live, both ends of the chain read a level
-		await expect(inputReading).toHaveText(reading, { timeout: 10_000 });
-		await expect(outputReading).toHaveText(reading, { timeout: 10_000 });
+		await expect(inputReading).toHaveAttribute('data-reading', reading, { timeout: 10_000 });
+		await expect(outputReading).toHaveAttribute('data-reading', reading, { timeout: 10_000 });
 
 		// The real amp with no IR gets its own warning
 		await rig.getByRole('button', { name: 'Real amp' }).click();
 		await expect(status).toHaveText('Live, with no cab IR: a line out sounds harsh without one.');
 
 		// The input meter sits after the gain: cut the gain and the reading falls
-		const level = async () => Number((await inputReading.textContent())?.match(/-?\d+/)?.[0]);
+		const level = async () => Number(await inputReading.getAttribute('data-reading'));
 		const before = await level();
-		const gain = rig.getByRole('slider', { name: 'Input', exact: true });
+		const gain = rig.getByRole('slider', { name: 'Input gain', exact: true });
 		await gain.focus();
 		await page.keyboard.press('Home');
 		await expect(gain).toHaveAttribute('aria-valuetext', '-24.0 dB');
@@ -533,10 +522,10 @@ test.describe('Rig page', () => {
 		// Off, the meters go dark and the readings clear
 		await monitor.click();
 		await expect(monitor).toHaveAttribute('aria-pressed', 'false');
-		await expect(inputReading).toHaveText(dark);
-		await expect(outputReading).toHaveText(dark);
-		await expect(rig.getByText(/^\d+ ms$/)).toHaveCount(0);
-		await expect(status).toHaveText('Ready. Turn Monitor on and play.');
+		await expect(inputReading).toHaveAttribute('data-reading', dark);
+		await expect(outputReading).toHaveAttribute('data-reading', dark);
+		await expect(rig.getByTestId('rig-latency')).toHaveCount(0);
+		await expect(status).toHaveText('Ready. Switch the rig on and play.');
 	});
 
 	test('an IR added while the account is out of reach is sent up once it is back', async ({
@@ -560,9 +549,7 @@ test.describe('Rig page', () => {
 			mimeType: 'audio/wav',
 			buffer: readFileSync(IR_FIXTURE)
 		});
-		await expect(
-			rig.getByRole('combobox', { name: 'Cab IR', exact: true }).locator('option:checked')
-		).toHaveText('Offline V30');
+		await expect(rigFile(page, 'Cab IR')).toHaveAccessibleName('Cab IR: Offline V30');
 		const row = irs.getByRole('listitem');
 		await expect(row).toContainText('Not synced yet');
 
@@ -634,6 +621,9 @@ test.describe('Rig page', () => {
 		await page.goto('/rig');
 		await chooseInput(page);
 		const rig = board(page);
+		const first = rigFile(page, 'Cab IR');
+		const second = rigFile(page, 'Second IR');
+		await second.click();
 		const browseSecond = rig.getByRole('button', {
 			name: 'Browse TONE3000 for a second cab IR'
 		});
@@ -641,22 +631,22 @@ test.describe('Rig page', () => {
 			(await browseSecond.count()) === 0,
 			'The dev server has no PUBLIC_TONE3000_CLIENT_ID (a reused server needs one in .env)'
 		);
-		const first = rig.getByRole('combobox', { name: 'Cab IR', exact: true });
-		const second = rig.getByRole('combobox', { name: 'Second IR', exact: true });
 
 		// Browsed from the second IR, a one-file cab goes straight into the second slot
 		await browseSecond.click();
-		await expect(second.locator('option:checked')).toHaveText('V30 Test – SM57');
-		await expect(first).toHaveValue('');
+		await expect(second).toHaveAccessibleName('Second IR: V30 Test – SM57');
+		await expect(first).toHaveAccessibleName('Cab IR: No IR');
 		await rig.getByRole('button', { name: 'Close V30 Test' }).click();
 		await expect(rig.getByText('By Cab Maker · CC0 · On TONE3000')).toBeVisible();
 
 		// Browsed from the first, the copy already here is offered, and using it moves it
+		await page.keyboard.press('Escape');
+		await first.click();
 		await rig.getByRole('button', { name: 'Browse TONE3000 for cab IRs' }).click();
 		const card = rig.getByRole('list', { name: 'Files in V30 Test' });
 		await card.getByRole('button', { name: 'Use SM57' }).click();
-		await expect(first.locator('option:checked')).toHaveText('V30 Test – SM57');
-		await expect(second).toHaveValue('');
+		await expect(first).toHaveAccessibleName('Cab IR: V30 Test – SM57');
+		await expect(second).toHaveAccessibleName('Second IR: No second IR');
 		expect(fake.downloadAuth).toHaveLength(1);
 
 		// It's kept on this device only, with its maker beside it in the library
@@ -709,7 +699,7 @@ test.describe('Rig page', () => {
 			'aria-pressed',
 			'true'
 		);
-		await expect(rig.getByRole('slider', { name: 'Input', exact: true })).toHaveAttribute(
+		await expect(rig.getByRole('slider', { name: 'Input gain' })).toHaveAttribute(
 			'aria-valuetext',
 			'+3.0 dB'
 		);
@@ -717,20 +707,22 @@ test.describe('Rig page', () => {
 			'aria-valuetext',
 			'50%'
 		);
-		await expect(rig.getByRole('slider', { name: 'Lo cut' })).toHaveAttribute(
+		await expect(rig.getByRole('slider', { name: 'High pass', exact: true })).toHaveAttribute(
 			'aria-valuetext',
 			'80 Hz'
 		);
-		await expect(rig.getByRole('slider', { name: 'Hi cut' })).toHaveAttribute(
+		await expect(rig.getByRole('slider', { name: 'Low pass', exact: true })).toHaveAttribute(
 			'aria-valuetext',
 			'8.0 kHz'
 		);
+		await rig.getByRole('button', { name: 'Choose an input' }).click();
 		await expect(rig.getByRole('combobox', { name: 'Buffer size' })).toHaveValue('normal');
+		await page.keyboard.press('Escape');
 
 		// The IR that's gone is forgotten, and with one IR at most there's no blend
-		await expect(rig.getByRole('combobox', { name: 'Cab IR', exact: true })).toHaveValue('');
-		await expect(rig.getByRole('combobox', { name: 'Second IR', exact: true })).toHaveValue('');
-		await expect(rig.getByRole('slider', { name: 'Blend' })).toHaveAttribute(
+		await expect(rigFile(page, 'Cab IR')).toHaveAccessibleName('Cab IR: No IR');
+		await expect(rigFile(page, 'Second IR')).toHaveAccessibleName('Second IR: No second IR');
+		await expect(rig.getByRole('slider', { name: 'Mix', exact: true })).toHaveAttribute(
 			'aria-valuetext',
 			'Off'
 		);
@@ -742,14 +734,30 @@ test.describe('Rig page', () => {
 			'30%'
 		);
 
+		// What came later starts out doing nothing: the gate off, the tone stack flat
+		await expect(rig.getByRole('switch', { name: 'Gate' })).toHaveAttribute(
+			'aria-checked',
+			'false'
+		);
+		await expect(rig.getByRole('slider', { name: 'Amp gain' })).toHaveAttribute(
+			'aria-valuetext',
+			'0.0 dB'
+		);
+		for (const name of ['Bass', 'Mid', 'Treble', 'Presence', 'Depth']) {
+			await expect(rig.getByRole('slider', { name, exact: true })).toHaveAttribute(
+				'aria-valuetext',
+				'5.0'
+			);
+		}
+
 		// Only the saved rig that makes sense survives, with what it lacked filled in
-		const saved = page.getByRole('region', { name: 'Saved rigs' });
+		const saved = await openSavedRigs(page);
 		await expect(saved.getByRole('listitem')).toHaveCount(1);
 		const old = saved.getByRole('button', { name: 'Load Old favourite' });
 		await expect(old).toContainText('Real amp · No IR');
 		await old.click();
 		await expect(old).toHaveAttribute('aria-pressed', 'true');
-		await expect(rig.getByRole('slider', { name: 'Input', exact: true })).toHaveAttribute(
+		await expect(rig.getByRole('slider', { name: 'Input gain' })).toHaveAttribute(
 			'aria-valuetext',
 			'-6.0 dB'
 		);
@@ -784,8 +792,8 @@ test.describe('Rig page', () => {
 			mimeType: 'application/octet-stream',
 			buffer: readFileSync(MODEL_FIXTURE)
 		});
-		const pedal = pedalUnit.getByRole('combobox', { name: 'Pedal', exact: true });
-		await expect(pedal.locator('option:checked')).toHaveText('Klone');
+		const pedal = rigFile(page, 'Pedal');
+		await expect(pedal).toHaveAccessibleName('Pedal: Klone');
 		await expect(footswitch).toHaveAttribute('aria-pressed', 'true');
 		await boost.focus();
 		await page.keyboard.press('ArrowUp');
@@ -803,16 +811,19 @@ test.describe('Rig page', () => {
 		await expect(footswitch).toHaveAttribute('aria-pressed', 'false');
 		await expect(boost).toHaveAttribute('aria-disabled', 'true');
 		await expect(status).toHaveText("Live, with no amp model: that's your guitar dry.");
-		const saved = page.getByRole('region', { name: 'Saved rigs' });
+		const saved = await openSavedRigs(page);
 		await saved.getByLabel("Save what's dialed in").fill('Bypassed');
 		await saved.getByRole('button', { name: 'Save', exact: true }).click();
 		const bypassed = saved.getByRole('button', { name: 'Load Bypassed' });
 		await expect(bypassed).toContainText('NAM · Klone (off) · No amp model · No IR');
+		await page.keyboard.press('Escape');
 		await footswitch.click();
-		await expect(bypassed).toHaveAttribute('aria-pressed', 'false');
+		await expect(rig.getByRole('button', { name: 'Saved rigs: Unsaved rig' })).toBeVisible();
 		await master.focus();
 		await page.keyboard.press('ArrowUp');
+		await openSavedRigs(page);
 		await bypassed.click();
+		await page.keyboard.press('Escape');
 		await expect(footswitch).toHaveAttribute('aria-pressed', 'false');
 		await expect(boost).toHaveAttribute('aria-valuetext', '+0.5 dB');
 		await expect(master).toHaveAttribute('aria-valuetext', '+0.5 dB');
@@ -824,9 +835,87 @@ test.describe('Rig page', () => {
 		await expect(klone).toContainText('1 saved rig');
 		await klone.getByRole('button', { name: 'Remove Klone' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
-		await expect(pedal).toHaveValue('');
+		await expect(pedal).toHaveAccessibleName('Pedal: No pedal');
 		await expect(footswitch).toBeDisabled();
+		await openSavedRigs(page);
 		await expect(bypassed).toContainText('NAM · No amp model · No IR');
+	});
+
+	test('lists amps for the amp and pedals for the pedal, and sorts what was there before', async ({
+		page
+	}) => {
+		const capture = JSON.parse(readFileSync(MODEL_FIXTURE, 'utf8'));
+		const nam = (name: string, gearType: string | null) => ({
+			name: `${name}.nam`,
+			mimeType: 'application/octet-stream',
+			buffer: Buffer.from(
+				JSON.stringify({ ...capture, metadata: { ...capture.metadata, gear_type: gearType } })
+			)
+		});
+		await page.goto('/rig');
+		await chooseInput(page);
+		const rig = board(page);
+		await rig.getByRole('button', { name: 'NAM', exact: true }).click();
+		const models = page.getByRole('region', { name: 'NAM models' });
+		const amps = models.getByRole('list', { name: 'Amps' }).getByRole('listitem');
+		const pedals = models.getByRole('list', { name: 'Pedals' }).getByRole('listitem');
+		const choices = async (slot: 'Amp model' | 'Pedal') => {
+			await rigFile(page, slot).click();
+			const names = await rig
+				.getByRole('list', { name: `${slot} choices` })
+				.getByRole('button')
+				.allTextContents();
+			await page.keyboard.press('Escape');
+			return names.map((name) => name.trim());
+		};
+
+		// A batch goes by what each file says it is, and an unlabelled one is taken for an amp
+		await models
+			.getByLabel('Add NAM models')
+			.setInputFiles([nam('Plexi', 'amp_cab'), nam('Screamer', 'pedal'), nam('Mystery', null)]);
+		await expect(amps).toHaveCount(2);
+		await expect(pedals).toHaveCount(1);
+		expect(await choices('Amp model')).toEqual(['No amp model', 'Plexi', 'Mystery']);
+		expect(await choices('Pedal')).toEqual(['No pedal', 'Screamer']);
+
+		// A wrong guess is put right from the library, and Use plugs each in where it belongs
+		await models.getByRole('button', { name: 'Move Mystery to pedals' }).click();
+		expect(await choices('Amp model')).toEqual(['No amp model', 'Plexi']);
+		expect(await choices('Pedal')).toEqual(['No pedal', 'Screamer', 'Mystery']);
+		await models.getByRole('button', { name: 'Use: Mystery' }).click();
+		await expect(rigFile(page, 'Pedal')).toHaveAccessibleName('Pedal: Mystery');
+		await expect(rigFile(page, 'Amp model')).toHaveAccessibleName('Amp model: No amp model');
+
+		// The menu a file is added from has the last word over its label
+		await rig.getByLabel('Pedal file').setInputFiles(nam('Preamp in a box', 'amp'));
+		await expect(rigFile(page, 'Pedal')).toHaveAccessibleName('Pedal: Preamp in a box');
+		await pickRigFile(page, 'Pedal', 'Mystery');
+
+		// Files from before the two were told apart: sorted on the next visit, by their
+		// label, or failing that by where they're plugged in
+		await page.evaluate(async () => {
+			const db = await new Promise<IDBDatabase>((resolve, reject) => {
+				const open = indexedDB.open('setlist-rig');
+				open.onsuccess = () => resolve(open.result);
+				open.onerror = () => reject(open.error);
+			});
+			await new Promise<void>((resolve, reject) => {
+				const tx = db.transaction('models', 'readwrite');
+				const store = tx.objectStore('models');
+				const all = store.getAll();
+				all.onsuccess = () => {
+					for (const { gear: _, ...record } of all.result) store.put(record);
+				};
+				tx.oncomplete = () => resolve();
+				tx.onerror = () => reject(tx.error);
+			});
+			db.close();
+		});
+		await page.reload();
+		await expect(pedals).toHaveCount(2);
+		await expect(pedals.nth(0)).toContainText('Screamer');
+		await expect(pedals.nth(1)).toContainText('Mystery');
+		await expect(amps).toHaveCount(2);
 	});
 
 	test('keeps at most 24 saved rigs, and still lets one be saved over', async ({ page }) => {
@@ -846,7 +935,7 @@ test.describe('Rig page', () => {
 			);
 		});
 		await page.goto('/rig');
-		const saved = page.getByRole('region', { name: 'Saved rigs' });
+		const saved = await openSavedRigs(page);
 		const name = saved.getByLabel("Save what's dialed in");
 		await expect(saved.getByRole('listitem')).toHaveCount(24);
 
@@ -871,5 +960,155 @@ test.describe('Rig page', () => {
 		await page.keyboard.press('Enter');
 		await expect(saved.getByRole('alert')).toContainText("There's already a rig called Rig 2.");
 		await expect(saved.getByRole('button', { name: 'Load Rig 1', exact: true })).toBeVisible();
+	});
+
+	test('shapes the tone from the knobs or the display, and steps through saved rigs', async ({
+		page
+	}) => {
+		await page.goto('/rig');
+		await chooseInput(page);
+		const rig = board(page);
+		const value = (name: string) => rig.getByRole('slider', { name, exact: true });
+
+		// A real amp has its own tone stack, but it gets the two filters, off to start with
+		await expect(value('High pass')).toHaveAttribute('aria-valuetext', 'Off');
+		await expect(value('Low pass')).toHaveAttribute('aria-valuetext', 'Off');
+		await value('High pass').focus();
+		await page.keyboard.press('ArrowUp');
+		await expect(value('High pass')).toHaveAttribute('aria-valuetext', '21 Hz');
+		await page.keyboard.press('End');
+		await expect(value('High pass')).toHaveAttribute('aria-valuetext', '250 Hz');
+		await expect(value('High pass band')).toHaveAttribute('aria-valuetext', '250 Hz');
+		await value('Low pass').focus();
+		await page.keyboard.press('Home');
+		await expect(value('Low pass')).toHaveAttribute('aria-valuetext', '2.0 kHz');
+		await value('High pass').dblclick();
+		await value('Low pass').dblclick();
+		await expect(value('High pass')).toHaveAttribute('aria-valuetext', 'Off');
+		await expect(value('Low pass band')).toHaveAttribute('aria-valuetext', 'Off');
+		await expect(value('Mid band')).toHaveCount(0);
+		await expect(rig.getByRole('group', { name: 'Real amp', exact: true })).toBeVisible();
+
+		await rig.getByRole('button', { name: 'NAM', exact: true }).click();
+		// The EQ curve does nothing when every point on it is at one height
+		const curveIsFlat = async () => {
+			const d = (await rig.getByTestId('rig-eq-curve').getAttribute('d')) ?? '';
+			return new Set([...d.matchAll(/ (-?[\d.]+)/g)].map((point) => point[1])).size === 1;
+		};
+		await expect.poll(curveIsFlat).toBe(true);
+
+		// A knob and its dot are one control: turning either moves both, and the curve
+		await value('Mid').focus();
+		await page.keyboard.press('PageDown');
+		await expect(value('Mid')).toHaveAttribute('aria-valuetext', '4.5');
+		await expect(value('Mid band')).toHaveAttribute('aria-valuetext', '-1.0 dB');
+		await expect.poll(curveIsFlat).toBe(false);
+
+		// Dragged up, the dot brings the knob with it and opens its own panel
+		const dot = (await value('Mid band').boundingBox())!;
+		const x = dot.x + dot.width / 2;
+		const y = dot.y + dot.height / 2;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x, y - 40, { steps: 5 });
+		await page.mouse.up();
+		await expect
+			.poll(async () => Number(await value('Mid').getAttribute('aria-valuenow')))
+			.toBeGreaterThan(5);
+		const panel = rig.getByRole('group', { name: 'Mid band' });
+		await expect(panel).toBeVisible();
+		await panel.getByRole('button', { name: 'Set this band flat' }).click();
+		await expect(value('Mid')).toHaveAttribute('aria-valuetext', '5.0');
+		await expect.poll(curveIsFlat).toBe(true);
+		await panel.getByRole('button', { name: 'Close' }).click();
+		await expect(panel).toHaveCount(0);
+
+		// Switched off, the tone stack is left out of the curve but keeps its settings
+		await value('Bass').focus();
+		await page.keyboard.press('End');
+		await expect(value('Bass band')).toHaveAttribute('aria-valuetext', '+10.0 dB');
+		await expect.poll(curveIsFlat).toBe(false);
+		await rig.getByRole('switch', { name: 'Amp EQ' }).click();
+		await expect.poll(curveIsFlat).toBe(true);
+		await expect(value('Bass')).toHaveAttribute('aria-valuetext', '10.0');
+		await rig.getByRole('switch', { name: 'Amp EQ' }).click();
+
+		// An IR draws the cab
+		await expect(rig.getByTestId('rig-cab-curve')).toHaveCount(0);
+		await rig.getByLabel('Cab IR file').setInputFiles(IR_FIXTURE);
+		await expect(rig.getByTestId('rig-cab-curve')).toBeAttached();
+
+		// Gate, Gain and tone are all part of a saved rig, and the arrows walk the list
+		await rig.getByRole('switch', { name: 'Gate' }).click();
+		await value('Amp gain').focus();
+		await page.keyboard.press('ArrowUp');
+		const saved = await openSavedRigs(page);
+		await saved.getByLabel("Save what's dialed in").fill('Tight');
+		await saved.getByRole('button', { name: 'Save', exact: true }).click();
+		await page.keyboard.press('Escape');
+		await rig.getByRole('switch', { name: 'Gate' }).click();
+		await value('Bass').focus();
+		await page.keyboard.press('Home');
+		await openSavedRigs(page);
+		await saved.getByLabel("Save what's dialed in").fill('Loose');
+		await saved.getByRole('button', { name: 'Save', exact: true }).click();
+		await page.keyboard.press('Escape');
+		await expect(rig.getByRole('button', { name: 'Saved rigs: Loose' })).toBeVisible();
+		await rig.getByRole('button', { name: 'Next saved rig' }).click();
+		await expect(rig.getByRole('button', { name: 'Saved rigs: Tight' })).toBeVisible();
+		await expect(rig.getByRole('switch', { name: 'Gate' })).toHaveAttribute('aria-checked', 'true');
+		await expect(value('Bass')).toHaveAttribute('aria-valuetext', '10.0');
+		await expect(value('Amp gain')).toHaveAttribute('aria-valuetext', '+0.5 dB');
+
+		// Both the sound and how the display is looked at are there after a reload
+		await rig.getByRole('button', { name: 'Range: 48 dB' }).click();
+		await rig.getByRole('switch', { name: 'Analyzer' }).click();
+		await page.reload();
+		await expect(rig.getByRole('button', { name: 'Range: 24 dB' })).toBeVisible();
+		await expect(rig.getByRole('switch', { name: 'Analyzer' })).toHaveAttribute(
+			'aria-checked',
+			'false'
+		);
+		await expect(value('Bass')).toHaveAttribute('aria-valuetext', '10.0');
+	});
+
+	test('the gate shuts on a quiet guitar and opens for a loud one', async ({ page }) => {
+		// The fake device only beeps, so the interface here is a steady tone with a volume
+		await page.addInitScript(() => {
+			navigator.mediaDevices.getUserMedia = async () => {
+				const ctx = new AudioContext({ sampleRate: 48000 });
+				await ctx.resume();
+				const osc = ctx.createOscillator();
+				osc.frequency.value = 220;
+				const gain = ctx.createGain();
+				gain.gain.value = 0.3;
+				const out = ctx.createMediaStreamDestination();
+				osc.connect(gain).connect(out);
+				osc.start();
+				(window as unknown as { guitar: AudioParam }).guitar = gain.gain;
+				return out.stream;
+			};
+		});
+		const loudness = (gain: number) =>
+			page.evaluate((value) => {
+				(window as unknown as { guitar: AudioParam }).guitar.value = value;
+			}, gain);
+		await page.goto('/rig');
+		await chooseInput(page);
+		const rig = board(page);
+		const shut = rig.getByTestId('rig-gate-shut');
+		const out = rig.getByTestId('rig-output-meter').locator('[data-reading]');
+		await rig.getByRole('switch', { name: 'Gate' }).click();
+		await rig.getByRole('button', { name: 'Monitor' }).click();
+		await expect(out).toHaveAttribute('data-reading', /^-?\d+$/, { timeout: 10_000 });
+		await expect(shut).toHaveCount(0);
+
+		// About -70 dB, under the threshold's -60
+		await loudness(0.0003);
+		await expect(shut).toBeVisible({ timeout: 10_000 });
+		await expect(out).toHaveAttribute('data-reading', '--', { timeout: 10_000 });
+		await loudness(0.3);
+		await expect(shut).toHaveCount(0);
+		await expect(out).toHaveAttribute('data-reading', /^-?\d+$/, { timeout: 10_000 });
 	});
 });

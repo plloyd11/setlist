@@ -14,8 +14,8 @@ import { pathToFileURL } from 'node:url';
 const root = resolve('.svelte-kit/output/server');
 
 // Static files the server build carries a copy of. The function serves them and never
-// imports them, and one is an audio worklet (takeCapture.worklet.js), which only loads
-// in a worklet's own scope.
+// imports them, and two are audio worklets (takeCapture and rigGate), which only load in a
+// worklet's own scope.
 const assets = join(root, '_app', 'immutable', 'assets');
 
 function chunks(directory) {

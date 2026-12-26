@@ -377,7 +377,7 @@
 								noneLabel="No amp model"
 								addLabel="Add model"
 								accept=".nam"
-								files={rig.models}
+								files={rig.modelsFor('amp')}
 								selected={rig.settings.modelId}
 								disabled={rig.modelLoading}
 								onselect={(id) => rig.selectModel(id)}
@@ -390,7 +390,7 @@
 									<p class={hint}>Loading the model…</p>
 								{:else if rig.modelNote}
 									<p class="mt-1.5 text-xs text-danger-700 dark:text-danger-300">{rig.modelNote}</p>
-								{:else if rig.models.length === 0 && tone3000.kind !== 'nam'}
+								{:else if rig.modelsFor('amp').length === 0 && tone3000.kind !== 'nam'}
 									<p class={hint}>
 										{#if tone3000Enabled}
 											Plug your guitar straight into the interface, then browse TONE3000 for an amp,
