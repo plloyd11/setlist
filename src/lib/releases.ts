@@ -30,6 +30,26 @@ export interface Release {
 
 export const RELEASES: Release[] = [
 	{
+		version: '2.10.0',
+		date: '2026-12-27',
+		title: 'Sections you can fix',
+		summary:
+			"Mapping a song in Practice is a lot more forgiving. Add a section between two others, join two you didn't mean to split, and undo anything you didn't mean to do.",
+		new: [
+			'Undo for sections: Cmd+Z (Ctrl+Z on Windows) or the arrow over the section list takes back a mark, a trim, a rename, a delete, any of it. Add Shift to redo.',
+			'Add a section in between. Drag a loop over the part you missed, hit Save loop, and Make room trims the sections around it to fit. Lay over still keeps it on top, for a lick inside a verse.',
+			'A hole in the map has a + that fills it with a section.',
+			"Join with next, under a section's pencil, turns two sections back into one."
+		],
+		improved: [
+			"Sections you haven't named are numbered in order, so adding one in the middle no longer leaves the list reading 1, 4, 2.",
+			'Zoom in on the waveform and look somewhere else while the song plays: it stays where you put it, instead of snapping back to the playhead.'
+		],
+		fixed: [
+			'The zoomed-in waveform no longer flickers while it plays. It holds still, the playhead moves across it, and it turns the page at the edge.'
+		]
+	},
+	{
 		version: '2.9.0',
 		date: '2026-12-10',
 		title: 'Riffs on every demo, and songwriting time',

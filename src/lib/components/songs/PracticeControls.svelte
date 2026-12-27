@@ -3,6 +3,7 @@
 	import SectionList from '#lib/components/practice/SectionList.svelte';
 	import { microLabel, panel } from '#lib/components/practice/practiceStyles.js';
 	import { formatDuration } from '#lib/utils/duration.js';
+	import type { SectionFit } from '#lib/utils/sections.js';
 	import { SPEED_DETENTS, type LoopRange, type SavedSection } from '#lib/utils/practicePrefs.js';
 
 	let {
@@ -13,6 +14,9 @@
 		preRoll,
 		returnOnStop,
 		sections,
+		loopFit,
+		undoable,
+		redoable,
 		currentSectionId,
 		disabled = false,
 		onvolumechange,
@@ -25,7 +29,10 @@
 		onrecallsection,
 		onrenamesection,
 		ondeletesection,
-		onsectiontoloop
+		onsectiontoloop,
+		onjoinsection,
+		onundo,
+		onredo
 	}: {
 		volume: number;
 		speed: number;
@@ -35,6 +42,11 @@
 		/** A stop goes back to where the pass started, instead of staying put */
 		returnOnStop: boolean;
 		sections: SavedSection[];
+		/** How the loop would sit among the sections */
+		loopFit: SectionFit;
+		/** What Undo and Redo would do to the sections, or null for nothing */
+		undoable: string | null;
+		redoable: string | null;
 		currentSectionId: string | null;
 		disabled?: boolean;
 		onvolumechange: (v: number) => void;
@@ -43,11 +55,14 @@
 		onprerolltoggle: () => void;
 		onreturnonstoptoggle: () => void;
 		onmark: () => void;
-		onsavesection: (label: string) => void;
+		onsavesection: (label: string, makeRoom: boolean) => void;
 		onrecallsection: (s: SavedSection) => void;
 		onrenamesection: (id: string, label: string) => void;
 		ondeletesection: (id: string) => void;
 		onsectiontoloop: (id: string) => void;
+		onjoinsection: (id: string) => void;
+		onundo: () => void;
+		onredo: () => void;
 	} = $props();
 
 	const percent = (v: number) => `${Math.round(v * 100)}%`;
@@ -137,6 +152,9 @@
 			{sections}
 			{loop}
 			{loopEnabled}
+			{loopFit}
+			{undoable}
+			{redoable}
 			currentId={currentSectionId}
 			{disabled}
 			{onmark}
@@ -145,6 +163,9 @@
 			onrename={onrenamesection}
 			ondelete={ondeletesection}
 			onsettoloop={onsectiontoloop}
+			onjoin={onjoinsection}
+			{onundo}
+			{onredo}
 		/>
 	</div>
 </div>

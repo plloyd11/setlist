@@ -235,7 +235,15 @@
 					<span class="font-medium text-surface-700 dark:text-surface-200">Mark</span> at each change
 					and the sections line up over the waveform, ready to name. Tap one to loop it, or step through
 					them from the transport; with the loop on, it moves with you. Drag a section's edge to trim
-					it, or save any loop as a section of its own ("the sweep lick").
+					it.
+				</p>
+				<p>
+					Missed one? Drag a loop across it and
+					<span class="font-medium text-surface-700 dark:text-surface-200">Save loop</span>. Make
+					room puts it in between and trims the sections around it; Lay over keeps it on top, for a
+					part inside a section ("the sweep lick"). The + in a hole fills it, and Join with next,
+					under a section's pencil, takes out a mark you didn't want. Any of it can be undone:
+					Cmd+Z, or Ctrl+Z on Windows, and add Shift to redo.
 				</p>
 				<p>
 					<span class="font-medium text-surface-700 dark:text-surface-200">Big waveform</span> puts the
@@ -377,6 +385,12 @@
 							class="rounded border border-surface-300 bg-surface-100 px-1 py-px text-label font-medium text-surface-600 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-300"
 							>1&ndash;9</kbd
 						> loop that section
+					</span>
+					<span class="flex items-center gap-1">
+						<kbd
+							class="rounded border border-surface-300 bg-surface-100 px-1 py-px text-label font-medium text-surface-600 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-300"
+							>⌘Z</kbd
+						> undo a section change
 					</span>
 					<span class="flex items-center gap-1">
 						<kbd

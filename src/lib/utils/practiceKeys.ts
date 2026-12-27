@@ -8,6 +8,8 @@ export type PracticeAction =
 	| 'markSection'
 	| 'previousSection'
 	| 'nextSection'
+	| 'undoSections'
+	| 'redoSections'
 	| 'zoomIn'
 	| 'zoomOut'
 	| 'zoomFit'
@@ -25,10 +27,17 @@ export type PracticeAction =
  * still works, so clicking the waveform and then pressing `[` pins the loop.
  */
 export function practiceShortcut(e: KeyboardEvent): PracticeAction | null {
-	// The modifier bail keeps Cmd+[ (browser Back) and friends out of our hands
-	if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return null;
+	if (e.defaultPrevented || e.altKey) return null;
 	const target = e.target as Element | null;
 	if (target?.closest('input, textarea, select, [contenteditable], dialog')) return null;
+
+	// Undo is the only one that takes a modifier. The bail keeps Cmd+[ (browser Back)
+	// and friends out of our hands. Ctrl+Y is redo on Windows.
+	if (e.metaKey || e.ctrlKey) {
+		const key = e.key.toLowerCase();
+		if (key === 'z') return e.shiftKey ? 'redoSections' : 'undoSections';
+		return key === 'y' && e.ctrlKey && !e.metaKey ? 'redoSections' : null;
+	}
 
 	switch (e.key) {
 		case ' ':

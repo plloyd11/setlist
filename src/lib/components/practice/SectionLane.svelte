@@ -2,6 +2,7 @@
 	import {
 		boundaries,
 		fitSections,
+		gaps,
 		layoutRows,
 		sameRange,
 		sectionAt,
@@ -18,7 +19,9 @@
 		loop,
 		loopEnabled,
 		disabled = false,
+		canAdd,
 		onselect,
+		onadd,
 		onboundarymove,
 		onboundaryend
 	}: {
@@ -29,15 +32,20 @@
 		loop: LoopRange | null;
 		loopEnabled: boolean;
 		disabled?: boolean;
+		/** Room for another section */
+		canAdd: boolean;
 		onselect: (id: string) => void;
+		/** Make a section of a stretch that isn't in one */
+		onadd: (range: LoopRange) => void;
 		onboundarymove: (boundary: Boundary, time: number) => void;
-		onboundaryend: () => void;
+		onboundaryend: (boundary: Boundary) => void;
 	} = $props();
 
 	let lane: HTMLDivElement | undefined = $state();
 	let laid = $derived(layoutRows(fitSections(sections, duration)));
 	let rows = $derived(Math.max(1, ...laid.map((s) => s.row + 1)));
 	let edges = $derived(boundaries(laid, duration));
+	let open = $derived(gaps(laid, duration));
 	let here = $derived(sectionAt(laid, currentTime));
 
 	// The edge in hand keeps the limits it had when picked up. Rows can reshuffle
@@ -70,7 +78,7 @@
 			window.removeEventListener('pointerup', release);
 			window.removeEventListener('pointercancel', release);
 			held = null;
-			onboundaryend();
+			onboundaryend(edge);
 		};
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', release);
@@ -125,6 +133,25 @@
 				<span class="block overflow-hidden whitespace-nowrap">{section.label}</span>
 			</button>
 		{/each}
+
+		{#if canAdd}
+			{#each open as gap (gap.start)}
+				<!-- In the tab order, unlike the blocks: the list has no other way to do this -->
+				<button
+					type="button"
+					{disabled}
+					aria-label="Add a section, {range(gap)}"
+					title="Add a section here ({range(gap)})"
+					onclick={() => onadd({ start: gap.start, end: gap.end })}
+					class="block-button focus-live absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-surface-300 text-sm leading-none text-surface-500 transition-colors duration-150 hover:border-accent-400 hover:text-accent-600 disabled:opacity-50 motion-reduce:transition-none dark:border-surface-600 dark:text-surface-300 dark:hover:border-accent-500 dark:hover:text-accent-400"
+					style="left: calc({percent(gap.start)}% + 1px); width: calc({percent(
+						gap.end - gap.start
+					)}% - 2px); top: 1px"
+				>
+					<span aria-hidden="true">+</span>
+				</button>
+			{/each}
+		{/if}
 
 		{#each edges as edge (`${edge.row}:${edge.endOf}:${edge.startOf}`)}
 			{@const inHand = held !== null && held.endOf === edge.endOf && held.startOf === edge.startOf}

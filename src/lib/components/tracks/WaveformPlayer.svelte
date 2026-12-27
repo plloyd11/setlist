@@ -116,6 +116,25 @@
 		}
 	}
 
+	// Zoomed in, the view turns a page at a time, as a DAW's does. wavesurfer's own
+	// following keeps the playhead centred by sliding the waveform under it a pixel at
+	// a time, and bars this thin flicker when they do that, so it's switched off.
+	/** How far in from the left the playhead lands, to leave some of what led up to it */
+	const PAGE_LEAD = 0.1;
+
+	function inView(time: number): boolean {
+		if (!ws || !zoomed || !totalDuration) return true;
+		const x = (time / totalDuration) * contentWidth - ws.getScroll();
+		return x >= 0 && x <= container.clientWidth;
+	}
+
+	/** Bring a time into view, if it isn't */
+	function reveal(time: number) {
+		if (!ws || inView(time)) return;
+		const x = (time / totalDuration) * contentWidth;
+		ws.setScroll(Math.max(0, x - container.clientWidth * PAGE_LEAD));
+	}
+
 	// Armed loop = live signal (chartreuse, like the playhead cursor); a parked
 	// region is just surface-toned. Tokens are hex-6, so alpha appends as hex-8.
 	function regionColor(active: boolean): string {
@@ -239,6 +258,8 @@
 				peaks: sourcePeaks ? [sourcePeaks] : undefined,
 				duration: sourceDuration ?? undefined,
 				height: waveHeight(),
+				autoScroll: false,
+				autoCenter: false,
 				normalize: true,
 				barWidth: 2,
 				barGap: 1,
@@ -322,7 +343,12 @@
 					lastTick < loopRegion.end &&
 					t - lastTick < 0.35
 				) {
+					// Reports in through here itself, so the page is turned from A, not from B
 					jump(loopJumpTarget());
+				} else if (inView(lastTick)) {
+					// Turn the page when the playhead runs off it. If it wasn't on it to begin
+					// with, the view was moved by hand to look at something else: leave it there.
+					reveal(t);
 				}
 				lastTick = t;
 				currentTime = t;
@@ -357,6 +383,7 @@
 		jump(time);
 		startPoint = time;
 		currentTime = time;
+		reveal(time);
 		ontimeupdate?.(time);
 	}
 
@@ -389,6 +416,7 @@
 		// Before the pre-roll: the lead-in is on the way to this point, not the point
 		startPoint = currentTime;
 		applyPreRollOnPlayStart();
+		reveal(currentTime);
 		void ws?.playPause();
 	}
 
@@ -397,6 +425,7 @@
 		try {
 			if (!ws?.isPlaying()) startPoint = currentTime;
 			applyPreRollOnPlayStart();
+			reveal(currentTime);
 			await ws?.play();
 			return true;
 		} catch {

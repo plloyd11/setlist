@@ -209,3 +209,81 @@ test('a stop stays put, or goes back to where the pass started', async ({ page, 
 		await cleanup();
 	}
 });
+
+test('zoomed in, the waveform holds still while it plays, and turns the page at the edge', async ({
+	page,
+	testUser
+}) => {
+	test.setTimeout(60_000);
+	const { song, cleanup } = await openPlayable(page, testUser.id, 'Steady Song');
+
+	try {
+		await page.goto(`/songs/${song.id}/practice`);
+		await expect(page.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 15_000 });
+		await page.getByRole('heading', { name: 'Steady Song' }).click();
+		// 7.6x on a 30s file: a screenful is about 4 seconds
+		for (let i = 0; i < 5; i++) await page.keyboard.press('+');
+		await expect(page.getByTestId('zoom-level')).toHaveText('7.6×');
+
+		const scroller = page.locator('[part~="scroll"]');
+		/** Where the view and the playhead in it are, every frame for a while */
+		const watch = (ms: number) =>
+			scroller.evaluate(async (el, ms) => {
+				const cursor = el.querySelector('[part~="cursor"]')!;
+				const views: number[] = [];
+				let outOfView = 0;
+				const until = performance.now() + ms;
+				while (performance.now() < until) {
+					await new Promise(requestAnimationFrame);
+					const box = el.getBoundingClientRect();
+					const x = cursor.getBoundingClientRect().left - box.left;
+					if (x < -2 || x > box.width + 2) outOfView++;
+					if (views.at(-1) !== el.scrollLeft) views.push(el.scrollLeft);
+				}
+				return { views, outOfView };
+			}, ms);
+
+		// The view used to creep along to keep the playhead centred, a pixel at a time,
+		// which makes bars this thin flicker. Two screenfuls is one or two moves.
+		await page.keyboard.press('Space');
+		await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+		const played = await watch(7_000);
+		expect(played.views.length).toBeGreaterThan(1);
+		expect(played.views.length).toBeLessThanOrEqual(4);
+		expect(played.outOfView).toBeLessThan(5);
+
+		// Looking somewhere else by hand while it plays isn't undone by the next frame
+		await scroller.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+		const away = await watch(1_000);
+		expect(away.views).toHaveLength(1);
+
+		// Going somewhere brings the playhead back into view
+		await page.keyboard.press('ArrowLeft');
+		const back = await watch(500);
+		expect(back.views[0]).toBeLessThan(away.views[0]);
+		expect(back.outOfView).toBeLessThan(5);
+
+		// A loop that fits the screen finds its place on the first wrap, then holds still.
+		// This one is 2 seconds, set across the edge of the first page.
+		await page.keyboard.press('Space');
+		await page.evaluate((id) => {
+			const all = JSON.parse(localStorage.getItem('practice:prefs:v1') ?? '{}');
+			all[id] = { ...all[id], loop: { start: 3, end: 5 } };
+			localStorage.setItem('practice:prefs:v1', JSON.stringify(all));
+		}, song.id);
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 15_000 });
+		await page.getByRole('heading', { name: 'Steady Song' }).click();
+		for (let i = 0; i < 5; i++) await page.keyboard.press('+');
+		await expect(page.getByTestId('zoom-level')).toHaveText('7.6×');
+		await page.keyboard.press('Space');
+		await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+		await page.keyboard.press('l');
+		await waitForWrap(page);
+		const looping = await watch(4_500);
+		expect(looping.views).toHaveLength(1);
+		expect(looping.outOfView).toBeLessThan(5);
+	} finally {
+		await cleanup();
+	}
+});

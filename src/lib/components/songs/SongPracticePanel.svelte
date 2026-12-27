@@ -21,15 +21,26 @@
 	import type { PracticeAction } from '#lib/utils/practiceKeys.js';
 	import type { RecordingClock } from '#lib/utils/tabFollow.js';
 	import {
+		fitOf,
+		insertSection,
+		joinWithNext,
+		layOver,
 		markAt,
 		moveBoundary,
 		nextSection,
 		previousSection,
 		sameRange,
+		sectionAfter,
 		sectionAt,
-		sortSections,
-		type Boundary
+		tidySections,
+		type Boundary,
+		type MarkResult
 	} from '#lib/utils/sections.js';
+	import {
+		SectionHistory,
+		type SectionMove,
+		type SectionState
+	} from '#lib/utils/sectionHistory.svelte.js';
 	import { formatDuration } from '#lib/utils/duration.js';
 	import type { SongAudio } from '#lib/types/database.js';
 
@@ -111,12 +122,16 @@
 	let preRoll = $state(false);
 	// One setting for every song: a stop goes back to where the pass started
 	let returnOnStop = $state(false);
-	let sections = $state<SavedSection[]>([]);
+	// Raw: an edit makes a new map and never touches the old one, which undo may hold
+	let sections = $state.raw<SavedSection[]>([]);
+	const history = new SectionHistory();
 	// Deliberately not persisted: restoring an armed loop trap on load is
 	// surprising — the region comes back muted and `L` re-arms it
 	let loopEnabled = $state(false);
 	let playerReady = $state(false);
 	let sectionNotice = $state('');
+	// Said, not shown: on screen the map itself is the answer
+	let undoNotice = $state('');
 	// The playhead, a few times a second: enough to say which section it's in
 	let currentTime = $state(0);
 	let duration = $state(0);
@@ -132,6 +147,8 @@
 		const range = loop;
 		return range ? (sections.find((s) => sameRange(s, range)) ?? null) : null;
 	});
+	// Whether the loop could go in among the sections, for Save loop to ask
+	let loopFit = $derived(loop && duration ? fitOf(sections, loop, duration) : 'clear');
 	let canStepForward = $derived(
 		nextSection(playableSections, loopEnabled && loop ? loop.start : currentTime) !== null
 	);
@@ -187,7 +204,7 @@
 		speed = prefs.speed;
 		loop = prefs.loop;
 		preRoll = prefs.preRoll;
-		sections = sortSections(prefs.sections);
+		sections = tidySections(prefs.sections);
 		returnOnStop = loadReturnOnStop();
 	});
 
@@ -325,13 +342,92 @@
 
 	// ---- Sections ----
 
-	function saveSection(label: string) {
-		if (!loop || sections.length >= MAX_SECTIONS) return;
-		sections = sortSections([
-			...sections,
-			{ id: crypto.randomUUID(), label, start: loop.start, end: loop.end }
-		]);
+	const labelOf = (id: string | null) => sections.find((s) => s.id === id)?.label ?? 'section';
+
+	function moveLoop(range: LoopRange) {
+		loop = range;
+		player?.setLoop(range);
+	}
+
+	/** Every change to the map ends here, so every one can be undone */
+	function noteChange(what: string, before: SectionState) {
+		history.record(what, before, { sections, loop });
+		sectionNotice = '';
+		undoNotice = '';
 		persist();
+	}
+
+	function changeSections(what: string, next: SavedSection[]) {
+		const before = { sections, loop };
+		sections = next;
+		noteChange(what, before);
+	}
+
+	function tryChange(what: string, result: MarkResult): boolean {
+		if (result.ok) {
+			changeSections(what, result.sections);
+			return true;
+		}
+		sectionNotice =
+			result.reason === 'limit'
+				? `A song holds ${MAX_SECTIONS} sections. Delete or join some to add another.`
+				: 'Too close to the edge of a section to mark here.';
+		return false;
+	}
+
+	/** Put the map back to before the last change, or forward again */
+	function travel(move: SectionMove | null, done: string) {
+		if (!move) return;
+		sections = move.to.sections;
+		// The loop goes along only if that change moved it, and nothing has moved it since
+		const { from, to } = move;
+		if (loop && from.loop && to.loop && sameRange(loop, from.loop)) {
+			if (!sameRange(from.loop, to.loop)) moveLoop(to.loop);
+		}
+		sectionNotice = '';
+		undoNotice = `${done}: ${move.what}`;
+		persist();
+	}
+
+	// An edge in hand is a change half made: let go of it first
+	function undoSections() {
+		if (!dragFrom) travel(history.undo(), 'Undone');
+	}
+
+	function redoSections() {
+		if (!dragFrom) travel(history.redo(), 'Redone');
+	}
+
+	/**
+	 * Keep the loop as a section. Either its neighbours make room and it goes in
+	 * between them, or it lies over whatever is there.
+	 */
+	function saveSection(label: string, makeRoom: boolean) {
+		if (!loop) return;
+		if (!makeRoom) {
+			tryChange(`add ${label}`, layOver(sections, loop, label));
+			return;
+		}
+		const before = { sections, loop };
+		const result = insertSection(sections, loop, duration, label);
+		if (!result.ok) {
+			tryChange('', result);
+			return;
+		}
+		const known = new Set(sections.map((s) => s.id));
+		sections = result.sections;
+		// An end that all but touched an edge has gone onto it, so the loop goes too
+		const added = sections.find((s) => !known.has(s.id) && s.label === label);
+		if (added && !sameRange(added, loop)) moveLoop({ start: added.start, end: added.end });
+		noteChange(`add ${label}`, before);
+	}
+
+	/** Make a section of a stretch that isn't in one */
+	function fillGap(range: LoopRange) {
+		tryChange(
+			`add a section at ${formatDuration(Math.floor(range.start))}`,
+			layOver(sections, range)
+		);
 	}
 
 	/** Loop a section and go to the top of it */
@@ -354,50 +450,71 @@
 	}
 
 	function deleteSection(id: string) {
-		sections = sections.filter((s) => s.id !== id);
-		persist();
+		changeSections(`delete ${labelOf(id)}`, tidySections(sections.filter((s) => s.id !== id)));
 	}
 
 	function renameSection(id: string, label: string) {
-		sections = sections.map((s) => (s.id === id ? { ...s, label } : s));
-		persist();
+		changeSections(
+			`rename ${labelOf(id)}`,
+			tidySections(sections.map((s) => (s.id === id ? { ...s, label } : s)))
+		);
 	}
 
 	/** Drop a boundary at the playhead (see markAt) */
 	function markSection() {
 		if (!player || !playerReady) return;
-		const result = markAt(sections, player.getCurrentTime(), player.getDuration());
-		if (result.ok) {
-			sections = result.sections;
-			sectionNotice = '';
-			persist();
-		} else {
-			sectionNotice =
-				result.reason === 'limit'
-					? `That's all ${MAX_SECTIONS} sections. Delete one to mark another.`
-					: 'Too close to the edge of a section to mark here.';
-		}
+		const now = player.getCurrentTime();
+		tryChange(
+			`mark at ${formatDuration(Math.floor(now))}`,
+			markAt(sections, now, player.getDuration())
+		);
 	}
 
 	/** Move a section to where the loop is: the way to trim one without a mouse */
 	function sectionToLoop(id: string) {
 		if (!loop) return;
 		const { start, end } = loop;
-		sections = sortSections(sections.map((s) => (s.id === id ? { ...s, start, end } : s)));
-		persist();
+		changeSections(
+			`move ${labelOf(id)}`,
+			tidySections(sections.map((s) => (s.id === id ? { ...s, start, end } : s)))
+		);
 	}
 
-	// Dragging an edge in the lane. The loop follows the section it's sitting on,
-	// so trimming the section you're looping changes what you hear straight away.
+	/** Make one section of this and the one it runs into: Mark, backwards */
+	function joinSection(id: string) {
+		const next = sectionAfter(sections, id);
+		if (!next) return;
+		const before = { sections, loop };
+		const looped = loopedSection?.id === id;
+		const what = `join ${labelOf(id)} and ${next.label}`;
+		sections = joinWithNext(sections, id);
+		if (looped) followSection(id);
+		noteChange(what, before);
+	}
+
+	// The loop follows the section it's sitting on, so changing the section you're
+	// looping changes what you hear straight away.
+	function followSection(id: string) {
+		const section = sections.find((s) => s.id === id);
+		if (section) moveLoop({ start: section.start, end: section.end });
+	}
+
+	// Dragging an edge in the lane: one change, however many moves it took
+	let dragFrom: SectionState | null = null;
+
 	function dragBoundary(boundary: Boundary, time: number) {
+		dragFrom ??= { sections, loop };
 		const followId = loopedSection?.id;
 		sections = moveBoundary(sections, boundary, time);
-		if (followId !== boundary.endOf && followId !== boundary.startOf) return;
-		const followed = sections.find((s) => s.id === followId);
-		if (followed) {
-			loop = { start: followed.start, end: followed.end };
-			player?.setLoop(loop);
+		if (followId && (followId === boundary.endOf || followId === boundary.startOf)) {
+			followSection(followId);
 		}
+	}
+
+	function endDrag(boundary: Boundary) {
+		const from = dragFrom;
+		dragFrom = null;
+		if (from) noteChange(`trim ${labelOf(boundary.endOf ?? boundary.startOf)}`, from);
 	}
 
 	/**
@@ -485,6 +602,12 @@
 				break;
 			case 'nextSection':
 				stepSection(1);
+				break;
+			case 'undoSections':
+				undoSections();
+				break;
+			case 'redoSections':
+				redoSections();
 				break;
 			case 'zoomIn':
 				player?.zoomBy(1.5);
@@ -665,6 +788,9 @@
 			{preRoll}
 			{returnOnStop}
 			{sections}
+			{loopFit}
+			undoable={history.undoable}
+			redoable={history.redoable}
 			currentSectionId={currentSection?.id ?? null}
 			disabled={!playerReady}
 			onvolumechange={setVolume}
@@ -678,7 +804,11 @@
 			onrenamesection={renameSection}
 			ondeletesection={deleteSection}
 			onsectiontoloop={sectionToLoop}
+			onjoinsection={joinSection}
+			onundo={undoSections}
+			onredo={redoSections}
 		/>
+		<p role="status" class="sr-only">{undoNotice}</p>
 		{#if sectionNotice}
 			<p role="status" class="mt-2 text-sm text-surface-600 dark:text-surface-300">
 				{sectionNotice}
@@ -699,8 +829,10 @@
 			const section = sections.find((s) => s.id === id);
 			if (section) recallSection(section);
 		}}
+		canAdd={sections.length < MAX_SECTIONS}
+		onadd={fillGap}
 		onboundarymove={dragBoundary}
-		onboundaryend={persist}
+		onboundaryend={endDrag}
 	/>
 {/snippet}
 

@@ -7,8 +7,9 @@ import {
 } from './practicePrefs.js';
 
 // A song's section map. Sections are saved ranges with a name. Marking makes them
-// tile, like an arranger track; saving a loop can lay one over the others (the
-// tricky bar inside the verse), so the lane stacks those in a second row.
+// tile, like an arranger track. A saved loop either goes in among them, with its
+// neighbours giving way (the pre-chorus you missed), or lies over them (the tricky
+// bar inside the verse), and the lane stacks those in a second row.
 
 /** How close two times are before they count as the same point */
 const SAME = 0.05;
@@ -33,9 +34,32 @@ export interface Boundary {
 export type MarkResult =
 	{ ok: true; sections: SavedSection[] } | { ok: false; reason: 'limit' | 'edge' };
 
+/**
+ * How a range would sit in the map. `clear`: nothing is in its way. `beside`: it runs
+ * into a section's edge, so it belongs between two. `within`: it's well inside one,
+ * so it's more likely a part of it.
+ */
+export type SectionFit = 'clear' | 'beside' | 'within';
+
 /** Time order. On a tie the longer one leads, so the song's structure keeps the top row. */
 export function sortSections(sections: SavedSection[]): SavedSection[] {
 	return [...sections].sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+/** A name nobody chose */
+const UNNAMED = /^section \d+$/i;
+const NEW_LABEL = 'Section 0';
+
+/**
+ * Time order, with the sections nobody has named numbered by their place. The number
+ * is also a section's key (1 to 9), so one added in the middle can't leave the list
+ * reading 1, 4, 2.
+ */
+export function tidySections(sections: SavedSection[]): SavedSection[] {
+	return sortSections(sections).map((section, i) => {
+		const label = `Section ${i + 1}`;
+		return UNNAMED.test(section.label) && section.label !== label ? { ...section, label } : section;
+	});
 }
 
 export function sameRange(a: LoopRange, b: LoopRange): boolean {
@@ -112,8 +136,8 @@ export function moveBoundary(
 	time: number
 ): SavedSection[] {
 	if (boundary.max < boundary.min) return sections;
-	const t = Math.round(Math.min(boundary.max, Math.max(boundary.min, time)) * 100) / 100;
-	return sortSections(
+	const t = hundredths(Math.min(boundary.max, Math.max(boundary.min, time)));
+	return tidySections(
 		sections.map((section) => {
 			if (section.id === boundary.endOf) return { ...section, end: t };
 			if (section.id === boundary.startOf) return { ...section, start: t };
@@ -132,17 +156,11 @@ export function sectionAt(sections: SavedSection[], time: number): SavedSection 
 	return found;
 }
 
-/** The first unused "Section N" */
-function nextLabel(sections: SavedSection[]): string {
-	const taken = new Set(sections.map((s) => s.label.trim().toLowerCase()));
-	let n = sections.length + 1;
-	while (taken.has(`section ${n}`)) n++;
-	return `Section ${n}`;
+function addSection(sections: SavedSection[], range: LoopRange, label = NEW_LABEL): SavedSection[] {
+	return [...sections, { id: crypto.randomUUID(), label, start: range.start, end: range.end }];
 }
 
-function addSection(sections: SavedSection[], range: LoopRange): SavedSection[] {
-	return [...sections, { id: crypto.randomUUID(), label: nextLabel(sections), ...range }];
-}
+const hundredths = (seconds: number) => Math.round(seconds * 100) / 100;
 
 /**
  * Drop a boundary at the playhead. Inside a section it splits it, and the first
@@ -151,7 +169,7 @@ function addSection(sections: SavedSection[], range: LoopRange): SavedSection[] 
  */
 export function markAt(sections: SavedSection[], time: number, duration: number): MarkResult {
 	if (sections.length >= MAX_SECTIONS) return { ok: false, reason: 'limit' };
-	const t = Math.round(time * 100) / 100;
+	const t = hundredths(time);
 
 	const inside = sectionAt(sections, t);
 	if (inside) {
@@ -159,7 +177,7 @@ export function markAt(sections: SavedSection[], time: number, duration: number)
 			return { ok: false, reason: 'edge' };
 		}
 		const split = sections.map((s) => (s.id === inside.id ? { ...s, end: t } : s));
-		return { ok: true, sections: sortSections(addSection(split, { start: t, end: inside.end })) };
+		return { ok: true, sections: tidySections(addSection(split, { start: t, end: inside.end })) };
 	}
 
 	const spaceStart = Math.max(0, ...sections.filter((s) => s.end <= t).map((s) => s.end));
@@ -174,7 +192,128 @@ export function markAt(sections: SavedSection[], time: number, duration: number)
 
 	let next = sections;
 	for (const piece of pieces) next = addSection(next, piece);
-	return { ok: true, sections: sortSections(next) };
+	return { ok: true, sections: tidySections(next) };
+}
+
+/** The stretches no section covers: what's left when one is deleted or trimmed */
+export function gaps(sections: SavedSection[], duration: number): LoopRange[] {
+	const found: LoopRange[] = [];
+	let covered = 0;
+	for (const section of sortSections(sections)) {
+		if (section.start - covered >= MIN_LOOP_SECONDS) {
+			found.push({ start: covered, end: section.start });
+		}
+		covered = Math.max(covered, section.end);
+	}
+	if (duration - covered >= MIN_LOOP_SECONDS) found.push({ start: covered, end: duration });
+	return found;
+}
+
+/** Add a section over a range as it is, whatever is under it */
+export function layOver(sections: SavedSection[], range: LoopRange, label?: string): MarkResult {
+	if (sections.length >= MAX_SECTIONS) return { ok: false, reason: 'limit' };
+	return { ok: true, sections: tidySections(addSection(sections, range, label)) };
+}
+
+/** The sections that make up the song, without the ones lying inside another */
+function structure(sections: SavedSection[]): SavedSection[] {
+	const length = (s: LoopRange) => s.end - s.start;
+	return sections.filter(
+		(s) =>
+			!sections.some(
+				(o) => o.start <= s.start + SAME && o.end >= s.end - SAME && length(o) > length(s) + SAME
+			)
+	);
+}
+
+/**
+ * Pull a range's ends onto the edges they all but touch. A section can't be shorter
+ * than MIN_LOOP_SECONDS, so anything nearer than that would be a sliver to clean up.
+ */
+function snapToEdges(sections: SavedSection[], range: LoopRange, duration: number): LoopRange {
+	const edges = [0, duration, ...structure(sections).flatMap((s) => [s.start, s.end])];
+	const nearest = (time: number) => {
+		const edge = edges.reduce((a, b) => (Math.abs(b - time) < Math.abs(a - time) ? b : a));
+		return Math.abs(edge - time) < MIN_LOOP_SECONDS ? edge : hundredths(time);
+	};
+	let { start, end } = range;
+	if (end - nearest(start) >= MIN_LOOP_SECONDS) start = nearest(start);
+	if (nearest(end) - start >= MIN_LOOP_SECONDS) end = nearest(end);
+	return { start, end };
+}
+
+/** The sections that would have to give way to a range, and how much each keeps */
+function inTheWay(sections: SavedSection[], range: LoopRange) {
+	return structure(sections)
+		.filter((s) => s.start < range.end - SAME && s.end > range.start + SAME)
+		.map((s) => ({
+			id: s.id,
+			before: range.start - s.start >= MIN_LOOP_SECONDS,
+			after: s.end - range.end >= MIN_LOOP_SECONDS
+		}))
+		.filter((s) => s.before || s.after);
+}
+
+export function fitOf(sections: SavedSection[], range: LoopRange, duration: number): SectionFit {
+	// All but on top of a section already: there's no making room for a second one
+	const snapped = snapToEdges(sections, range, duration);
+	if (sections.some((s) => sameRange(s, snapped))) return 'clear';
+	const blocking = inTheWay(sections, range);
+	if (blocking.length === 0) return 'clear';
+	return inTheWay(sections, snapped).some((s) => s.before && s.after) ? 'within' : 'beside';
+}
+
+/**
+ * Put a section in among the others: they keep what it doesn't cover. One it lands in
+ * the middle of carries on after it under the same name. A section wholly inside the
+ * new one, or inside another, is a part of it, and stays as it is.
+ */
+export function insertSection(
+	sections: SavedSection[],
+	range: LoopRange,
+	duration: number,
+	label?: string
+): MarkResult {
+	const fitted = snapToEdges(sections, range, duration);
+	const blocking = new Map(inTheWay(sections, fitted).map((s) => [s.id, s]));
+	const kept = sections.flatMap((section) => {
+		const cut = blocking.get(section.id);
+		if (!cut) return [section];
+		const pieces: SavedSection[] = [];
+		if (cut.before) pieces.push({ ...section, end: fitted.start });
+		if (cut.after) {
+			const id = cut.before ? crypto.randomUUID() : section.id;
+			pieces.push({ ...section, id, start: fitted.end });
+		}
+		return pieces;
+	});
+	if (kept.length >= MAX_SECTIONS) return { ok: false, reason: 'limit' };
+	return { ok: true, sections: tidySections(addSection(kept, fitted, label)) };
+}
+
+/** The section that starts right where this one ends */
+export function sectionAfter(sections: SavedSection[], id: string): SavedSection | null {
+	const section = sections.find((s) => s.id === id);
+	if (!section) return null;
+	return (
+		sortSections(sections).find((s) => s.id !== id && Math.abs(s.start - section.end) < SAME) ??
+		null
+	);
+}
+
+/** Take out the edge between a section and the one after it. A chosen name wins over a number. */
+export function joinWithNext(sections: SavedSection[], id: string): SavedSection[] {
+	const next = sectionAfter(sections, id);
+	if (!next) return sections;
+	return tidySections(
+		sections
+			.filter((s) => s.id !== next.id)
+			.map((s) =>
+				s.id === id
+					? { ...s, end: next.end, label: UNNAMED.test(s.label) ? next.label : s.label }
+					: s
+			)
+	);
 }
 
 /** Seconds into a section before "previous" means its own start, like a CD player */
