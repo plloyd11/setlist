@@ -249,6 +249,13 @@
 					<span class="font-medium text-surface-700 dark:text-surface-200">Big waveform</span> puts the
 					chart away and gives the room to the waveform. Scroll over it to zoom in for placing an edge.
 				</p>
+				<p>
+					Under the big waveform, every section has a row of speeds. Press one to loop that section
+					at it, and when a pass comes out right, press
+					<span class="font-medium text-surface-700 dark:text-surface-200">Clean</span>. The short
+					rows are what's left to work on. A note on a section, from its pencil, shows large while
+					that section plays.
+				</p>
 				<figure class="rounded-lg bg-surface-100/70 p-3 dark:bg-surface-950/40">
 					<div aria-hidden="true">
 						<div class="relative">
@@ -385,6 +392,12 @@
 							class="rounded border border-surface-300 bg-surface-100 px-1 py-px text-label font-medium text-surface-600 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-300"
 							>1&ndash;9</kbd
 						> loop that section
+					</span>
+					<span class="flex items-center gap-1">
+						<kbd
+							class="rounded border border-surface-300 bg-surface-100 px-1 py-px text-label font-medium text-surface-600 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-300"
+							>C</kbd
+						> mark it clean
 					</span>
 					<span class="flex items-center gap-1">
 						<kbd
@@ -772,8 +785,8 @@
 					A Bluetooth page turner or a MIDI pedal can run a practice screen, so your hands stay on
 					the guitar. Out of the box, Page Down starts and stops the track and Page Up goes back to
 					the top of the loop. Under Footswitch in Settings, press Learn and then the pedal to bind
-					anything else: sections, the metronome, or the rig's tuner and NAM pedal, which answer on
-					any page.
+					anything else: sections, marking one clean, the metronome, or the rig's tuner and NAM
+					pedal, which answer on any page.
 				</p>
 			</div>
 		</section>

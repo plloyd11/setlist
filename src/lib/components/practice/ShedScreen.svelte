@@ -69,6 +69,8 @@
 	let tracker = $state<PracticeTracker | null>(null);
 
 	let hasAudio = $derived(variants.length > 0);
+	// No chart on screen: the waveform is tall, and the section board goes under it
+	let roomy = $derived(chartHidden || charts.length === 0);
 
 	// Phone panes: only offer what this screen actually has
 	let paneOptions = $derived.by((): { value: Pane; label: string }[] => [
@@ -111,6 +113,7 @@
 			back: withAudio(() => panel?.perform('back')),
 			previousSection: withAudio(() => panel?.perform('previousSection')),
 			nextSection: withAudio(() => panel?.perform('nextSection')),
+			markClean: () => (hasAudio && panel ? panel.markClean() : false),
 			toggleMetronome: () => metronome?.toggle()
 		});
 		onready?.();
@@ -133,6 +136,8 @@
 		// With no audio, Space and L belong to the tab player, if there is one
 		if (!hasAudio && action !== 'toggleMetronome') return;
 		e.preventDefault();
+		// Held a moment too long, Space would stop and start it over and over
+		if (e.repeat && action === 'playPause') return;
 		if (action === 'toggleMetronome') {
 			metronome?.toggle();
 		} else {
@@ -143,7 +148,13 @@
 
 <svelte:window onkeydown={handlePageKeydown} />
 
-{#snippet stage(strip: Snippet, player: Snippet, controls: Snippet, transport: Snippet)}
+{#snippet stage(
+	strip: Snippet,
+	player: Snippet,
+	controls: Snippet,
+	transport: Snippet,
+	board: Snippet
+)}
 	<div class="stage">
 		<!-- Left: what you're playing and what you're reading -->
 		<div class="stage-column">
@@ -209,7 +220,12 @@
 
 			<!-- Nothing to play and something to read: the chart gets the room -->
 			{#if hasAudio || charts.length === 0}
-				<div class="stage-player">{@render player()}</div>
+				<div class="stage-player {roomy ? 'over-board' : ''}">{@render player()}</div>
+			{/if}
+
+			{#if hasAudio && roomy}
+				<!-- Wider screens only: a phone has the section list in Controls -->
+				<div class="stage-pane hidden md:block">{@render board()}</div>
 			{/if}
 
 			{#if charts.length > 0}
@@ -308,7 +324,8 @@
 		{variants}
 		{versioned}
 		compactStrip
-		tall={chartHidden || charts.length === 0}
+		tall={roomy}
+		board={roomy}
 		empty={emptyAudio}
 		arrange={stage}
 		onplaystatechange={(p) => (playing = p)}
@@ -377,6 +394,12 @@
 			position: sticky;
 			top: 0;
 			z-index: 10;
+		}
+		/* A short window hasn't the height to pin a tall waveform and read the board too */
+		@media (max-height: 1000px) {
+			.stage-player.over-board {
+				position: static;
+			}
 		}
 		/* Room for the scrollbar whether it's showing or not, so the controls stay one
 		   width when the rig panel opens past the bottom of the window */

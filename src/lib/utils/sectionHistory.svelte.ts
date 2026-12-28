@@ -26,7 +26,13 @@ const sameMap = (a: SavedSection[], b: SavedSection[]) =>
 	a.length === b.length &&
 	a.every((s, i) => {
 		const o = b[i];
-		return s.id === o.id && s.label === o.label && s.start === o.start && s.end === o.end;
+		return (
+			s.id === o.id &&
+			s.label === o.label &&
+			s.note === o.note &&
+			s.start === o.start &&
+			s.end === o.end
+		);
 	});
 
 /**

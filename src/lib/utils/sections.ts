@@ -1,4 +1,5 @@
 import {
+	MAX_NOTE_LENGTH,
 	MAX_SECTIONS,
 	MIN_LOOP_SECONDS,
 	fitLoop,
@@ -301,16 +302,26 @@ export function sectionAfter(sections: SavedSection[], id: string): SavedSection
 	);
 }
 
-/** Take out the edge between a section and the one after it. A chosen name wins over a number. */
+/**
+ * Take out the edge between a section and the one after it. A chosen name wins over a
+ * number, and both notes are kept.
+ */
 export function joinWithNext(sections: SavedSection[], id: string): SavedSection[] {
 	const next = sectionAfter(sections, id);
 	if (!next) return sections;
+	const noteWith = (s: SavedSection) =>
+		[s.note, next.note].filter(Boolean).join(' / ').slice(0, MAX_NOTE_LENGTH) || undefined;
 	return tidySections(
 		sections
 			.filter((s) => s.id !== next.id)
 			.map((s) =>
 				s.id === id
-					? { ...s, end: next.end, label: UNNAMED.test(s.label) ? next.label : s.label }
+					? {
+							...s,
+							end: next.end,
+							label: UNNAMED.test(s.label) ? next.label : s.label,
+							note: noteWith(s)
+						}
 					: s
 			)
 	);

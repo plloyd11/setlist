@@ -226,6 +226,10 @@ Practice borrows the instrument idiom for the time you have, not the time the se
 
 Every Practice tab shares one skeleton: the work on the left, a 20rem rail of instruments and side lists on the right, stacking to one column on a phone. Adding to a list happens in the footer of that list's panel. The metronome's lamps run the panel's full width and light only while it's running.
 
+### The Section Board
+
+Under the big waveform, a song's sections as rows of pads, one pad per speed, like a step sequencer. A pad marked clean is solid On-Time Olive with a tick, the same green as a song marked Solid; the slower speeds behind it are a dim olive; the rest are empty wells. The length of the lit run is the reading: short rows are what needs work. Limelight only rings the pad whose loop is armed. Above the rows, the section you're in: its name in Cartridge, its note in the largest Klima on the screen, meant to be read with a guitar on, and Clean. That strip keeps its height so the pads never move under a pointer.
+
 ### The Practice Log
 
 The Session Board turned to face backwards: the same panel, readings and heat ramp, for time already spent. The period's total is the copper peak, with Days, Average day and Longest day beside it in the quiet reading style. Under them, one sentence on how the period stands, which gives way to the bar being pointed at. The chart is bars only, 24px at most, stacked cold to hot from the baseline, with three gridlines on round times. Week, Month and Year are the same chart at three zooms, never three layouts. The **By type** strip is drawn to scale, and its legend is the filter: a pressed type takes a copper border, and everything below follows it. Most practiced, in the rail, is a list that is its own bar chart: each row's bar is measured against the top row.

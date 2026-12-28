@@ -13,6 +13,7 @@ export type FootAction =
 	| 'back'
 	| 'previousSection'
 	| 'nextSection'
+	| 'markClean'
 	| 'toggleMetronome'
 	| 'toggleTuner'
 	| 'togglePedal'
@@ -30,6 +31,7 @@ export const FOOT_ACTIONS: { action: FootAction; label: string; rig?: true }[] =
 	{ action: 'back', label: 'Back 5 seconds' },
 	{ action: 'previousSection', label: 'Previous section' },
 	{ action: 'nextSection', label: 'Next section' },
+	{ action: 'markClean', label: 'Mark it clean' },
 	{ action: 'toggleMetronome', label: 'Metronome' },
 	{ action: 'toggleTuner', label: 'Tuner', rig: true },
 	{ action: 'togglePedal', label: 'NAM pedal', rig: true },

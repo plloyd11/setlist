@@ -287,3 +287,98 @@ test('zoomed in, the waveform holds still while it plays, and turns the page at 
 		await cleanup();
 	}
 });
+
+test('Space starts and stops whatever was clicked last', async ({ page, testUser }) => {
+	test.setTimeout(60_000);
+	const { song, cleanup } = await openPlayable(page, testUser.id, 'Space Song');
+
+	try {
+		await page.goto(`/songs/${song.id}/practice`);
+		const start = page.getByRole('button', { name: 'Play' });
+		const pause = page.getByRole('button', { name: 'Pause' });
+		await expect(start).toBeEnabled({ timeout: 15_000 });
+
+		// A toggle that was just clicked has focus, and Space used to press it again
+		for (const name of ['Pre-roll 2s', 'Return on stop']) {
+			const toggle = page.getByRole('button', { name });
+			await toggle.click();
+			await expect(toggle).toBeFocused();
+			await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+			// Enter is still the keyboard's way to press it
+			await page.keyboard.press('Enter');
+			await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+			await page.keyboard.press('Space');
+			await expect(pause).toBeVisible();
+			await page.keyboard.press('Space');
+			await expect(start).toBeVisible();
+			await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		}
+
+		// The transport's own button, a menu and a knob are no different
+		for (const control of [
+			page.getByRole('button', { name: 'Loop', exact: true }),
+			start,
+			page.getByRole('combobox', { name: /beats/i }),
+			page.getByRole('slider', { name: 'Volume' }),
+			page.getByRole('link', { name: 'Back', exact: true })
+		]) {
+			await control.focus();
+			await page.keyboard.press('Space');
+			await expect(pause).toBeVisible();
+			await page.keyboard.press('Space');
+			await expect(start).toBeVisible();
+		}
+
+		// Held down it's one press, not a stutter
+		await page.keyboard.down('Space');
+		for (let i = 0; i < 4; i++) await page.keyboard.down('Space');
+		await page.keyboard.up('Space');
+		await expect(pause).toBeVisible();
+		await page.keyboard.press('Space');
+		await expect(start).toBeVisible();
+
+		// Typing keeps its spaces
+		await page.getByRole('heading', { name: 'Space Song' }).click();
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('s');
+		await page.getByRole('button', { name: 'Edit Section 1' }).click();
+		await page.getByLabel('Section name', { exact: true }).fill('Big');
+		await page.keyboard.press('Space');
+		await page.keyboard.type('riff');
+		await expect(page.getByLabel('Section name', { exact: true })).toHaveValue('Big riff');
+		await expect(start).toBeVisible();
+	} finally {
+		await cleanup();
+	}
+});
+
+test('ten seconds round a loop counts as looping the section', async ({ page, testUser }) => {
+	test.setTimeout(60_000);
+	const { song, cleanup } = await openPlayable(page, testUser.id, 'Drilled Song');
+
+	try {
+		await page.goto(`/songs/${song.id}/practice`);
+		await page.evaluate((id) => {
+			const sections = [
+				{ id: 'verse', label: 'Verse', start: 0, end: 4 },
+				{ id: 'chorus', label: 'Chorus', start: 4, end: 30 }
+			];
+			localStorage.setItem('practice:prefs:v1', JSON.stringify({ [id]: { sections } }));
+		}, song.id);
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 15_000 });
+		const board = page.getByRole('region', { name: 'Sections' });
+		await expect(board.getByText('Last looped: Never')).toHaveCount(2);
+
+		// The pad keeps focus, and Space still starts the song
+		await board.getByRole('button', { name: 'Verse at 100%', exact: true }).click();
+		await page.keyboard.press('Space');
+		await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+		await page.waitForTimeout(5_000);
+		await expect(board.getByText('Last looped: Never')).toHaveCount(2);
+		await expect(board.getByText('Last looped: Today')).toHaveCount(1, { timeout: 10_000 });
+		await expect(board.getByText('Last looped: Never')).toHaveCount(1);
+	} finally {
+		await cleanup();
+	}
+});

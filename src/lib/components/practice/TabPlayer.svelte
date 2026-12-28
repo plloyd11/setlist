@@ -404,7 +404,7 @@
 		const action = practiceShortcut(e);
 		if (action === 'playPause' && playerReady) {
 			e.preventDefault();
-			togglePlay();
+			if (!e.repeat) togglePlay();
 		} else if (action === 'toggleLoop') {
 			e.preventDefault();
 			toggleLoop();

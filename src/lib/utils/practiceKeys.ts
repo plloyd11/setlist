@@ -6,6 +6,7 @@ export type PracticeAction =
 	| 'back'
 	| 'forward'
 	| 'markSection'
+	| 'markClean'
 	| 'previousSection'
 	| 'nextSection'
 	| 'undoSections'
@@ -23,13 +24,21 @@ export type PracticeAction =
  * Which practice shortcut, if any, a window-level keydown means. Focus usually
  * sits on the last thing clicked (the waveform, a knob, a button), so controls
  * only keep the keys they actually use: sliders claim theirs with
- * preventDefault, and buttons and links own Space and Enter. Everything else
- * still works, so clicking the waveform and then pressing `[` pins the loop.
+ * preventDefault. Everything else still works, so clicking the waveform and then
+ * pressing `[` pins the loop.
+ *
+ * Space is the transport's wherever focus sits, as in a DAW: a button that was
+ * just clicked must not be pressed again by the next Space. Enter still presses a
+ * focused button, and the arrows still open a menu. Only typing and an open
+ * dialog keep it.
  */
 export function practiceShortcut(e: KeyboardEvent): PracticeAction | null {
 	if (e.defaultPrevented || e.altKey) return null;
 	const target = e.target as Element | null;
-	if (target?.closest('input, textarea, select, [contenteditable], dialog')) return null;
+	if (target?.closest('input, textarea, [contenteditable], dialog')) return null;
+	if (e.key === ' ' && !e.metaKey && !e.ctrlKey) return 'playPause';
+	// A menu finds its options by letter and digit
+	if (target?.closest('select')) return null;
 
 	// Undo is the only one that takes a modifier. The bail keeps Cmd+[ (browser Back)
 	// and friends out of our hands. Ctrl+Y is redo on Windows.
@@ -40,8 +49,6 @@ export function practiceShortcut(e: KeyboardEvent): PracticeAction | null {
 	}
 
 	switch (e.key) {
-		case ' ':
-			return target?.closest('button, a') ? null : 'playPause';
 		case 'l':
 		case 'L':
 			return 'toggleLoop';
@@ -56,6 +63,9 @@ export function practiceShortcut(e: KeyboardEvent): PracticeAction | null {
 		case 's':
 		case 'S':
 			return 'markSection';
+		case 'c':
+		case 'C':
+			return 'markClean';
 		case ',':
 			return 'previousSection';
 		case '.':

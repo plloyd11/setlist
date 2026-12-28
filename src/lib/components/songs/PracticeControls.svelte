@@ -18,6 +18,7 @@
 		undoable,
 		redoable,
 		currentSectionId,
+		showSections = true,
 		disabled = false,
 		onvolumechange,
 		onspeedchange,
@@ -28,6 +29,7 @@
 		onsavesection,
 		onrecallsection,
 		onrenamesection,
+		onnotesection,
 		ondeletesection,
 		onsectiontoloop,
 		onjoinsection,
@@ -48,6 +50,8 @@
 		undoable: string | null;
 		redoable: string | null;
 		currentSectionId: string | null;
+		/** Off where the section board has them */
+		showSections?: boolean;
 		disabled?: boolean;
 		onvolumechange: (v: number) => void;
 		onspeedchange: (v: number) => void;
@@ -58,6 +62,7 @@
 		onsavesection: (label: string, makeRoom: boolean) => void;
 		onrecallsection: (s: SavedSection) => void;
 		onrenamesection: (id: string, label: string) => void;
+		onnotesection: (id: string, note: string) => void;
 		ondeletesection: (id: string) => void;
 		onsectiontoloop: (id: string) => void;
 		onjoinsection: (id: string) => void;
@@ -147,25 +152,28 @@
 		</div>
 	</div>
 
-	<div class="border-t border-surface-200 dark:border-surface-700">
-		<SectionList
-			{sections}
-			{loop}
-			{loopEnabled}
-			{loopFit}
-			{undoable}
-			{redoable}
-			currentId={currentSectionId}
-			{disabled}
-			{onmark}
-			onsaveloop={onsavesection}
-			onrecall={onrecallsection}
-			onrename={onrenamesection}
-			ondelete={ondeletesection}
-			onsettoloop={onsectiontoloop}
-			onjoin={onjoinsection}
-			{onundo}
-			{onredo}
-		/>
-	</div>
+	{#if showSections}
+		<div class="border-t border-surface-200 dark:border-surface-700">
+			<SectionList
+				{sections}
+				{loop}
+				{loopEnabled}
+				{loopFit}
+				{undoable}
+				{redoable}
+				currentId={currentSectionId}
+				{disabled}
+				{onmark}
+				onsaveloop={onsavesection}
+				onrecall={onrecallsection}
+				onrename={onrenamesection}
+				onnote={onnotesection}
+				ondelete={ondeletesection}
+				onsettoloop={onsectiontoloop}
+				onjoin={onjoinsection}
+				{onundo}
+				{onredo}
+			/>
+		</div>
+	{/if}
 </div>

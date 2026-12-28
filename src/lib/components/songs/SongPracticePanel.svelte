@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { fade } from 'svelte/transition';
 	import { refreshAll } from '$app/navigation';
 	import WaveformPlayer from '#lib/components/tracks/WaveformPlayer.svelte';
 	import PracticeControls from '#lib/components/songs/PracticeControls.svelte';
+	import SectionBoard from '#lib/components/practice/SectionBoard.svelte';
 	import SectionLane from '#lib/components/practice/SectionLane.svelte';
 	import TransportBar from '#lib/components/practice/TransportBar.svelte';
 	import { getRememberedVariant, rememberVariant } from '#lib/utils/variantChoice.js';
@@ -15,8 +17,10 @@
 		saveReturnOnStop,
 		MAX_SECTIONS,
 		MIN_LOOP_SECONDS,
+		type CleanMark,
 		type LoopRange,
-		type SavedSection
+		type SavedSection,
+		type Stretch
 	} from '#lib/utils/practicePrefs.js';
 	import type { PracticeAction } from '#lib/utils/practiceKeys.js';
 	import type { RecordingClock } from '#lib/utils/tabFollow.js';
@@ -36,6 +40,7 @@
 		type Boundary,
 		type MarkResult
 	} from '#lib/utils/sections.js';
+	import { addClean, addStretch, removeClean } from '#lib/utils/sectionProgress.js';
 	import {
 		SectionHistory,
 		type SectionMove,
@@ -60,6 +65,7 @@
 		media,
 		compactStrip = false,
 		tall = false,
+		board = false,
 		versioned = false,
 		loadPeaks,
 		onfinish,
@@ -73,8 +79,11 @@
 		variants: Variant[];
 		/** Shown when the song has no audio at all */
 		empty?: Snippet;
-		/** Lay out the readout strip, player, controls and transport. Defaults to stacking them. */
-		arrange?: Snippet<[Snippet, Snippet, Snippet, Snippet]>;
+		/**
+		 * Lay out the readout strip, player, controls, transport and section board. Defaults
+		 * to stacking them, without the board.
+		 */
+		arrange?: Snippet<[Snippet, Snippet, Snippet, Snippet, Snippet]>;
 		/** Start playing as soon as the player is ready */
 		autoplay?: boolean;
 		/** See WaveformPlayer: required for playing on without a tap on iOS */
@@ -83,6 +92,8 @@
 		compactStrip?: boolean;
 		/** See WaveformPlayer: a taller waveform when the screen has the room */
 		tall?: boolean;
+		/** The board is laid out, so on wider screens it has the sections, not the controls */
+		board?: boolean;
 		/**
 		 * The variants are takes of one recording, newest first, not mixes of a song. So
 		 * each has its own length, and this always opens on the newest: nobody should
@@ -125,6 +136,9 @@
 	// Raw: an edit makes a new map and never touches the old one, which undo may hold
 	let sections = $state.raw<SavedSection[]>([]);
 	const history = new SectionHistory();
+	// How far along the sections are. Not part of the map, so undo leaves it alone.
+	let clean = $state.raw<CleanMark[]>([]);
+	let drilled = $state.raw<Stretch[]>([]);
 	// Deliberately not persisted: restoring an armed loop trap on load is
 	// surprising — the region comes back muted and `L` re-arms it
 	let loopEnabled = $state(false);
@@ -147,6 +161,11 @@
 		const range = loop;
 		return range ? (sections.find((s) => sameRange(s, range)) ?? null) : null;
 	});
+	// The section being drilled: the loop is on it, and armed
+	let drill = $derived(loopEnabled ? loopedSection : null);
+	// One or the other, never both: they'd each be the page's list of sections
+	const wide = new MediaQuery('min-width: 768px', true);
+	let boarded = $derived(board && wide.current);
 	// Whether the loop could go in among the sections, for Save loop to ask
 	let loopFit = $derived(loop && duration ? fitOf(sections, loop, duration) : 'clear');
 	let canStepForward = $derived(
@@ -188,6 +207,8 @@
 			loop,
 			preRoll,
 			sections,
+			clean,
+			drilled,
 			updatedAt: Date.now()
 		});
 	}
@@ -205,6 +226,8 @@
 		loop = prefs.loop;
 		preRoll = prefs.preRoll;
 		sections = tidySections(prefs.sections);
+		clean = prefs.clean;
+		drilled = prefs.drilled;
 		returnOnStop = loadReturnOnStop();
 	});
 
@@ -430,14 +453,14 @@
 		);
 	}
 
-	/** Loop a section and go to the top of it */
-	function recallSection(s: SavedSection) {
+	/** Loop a section and go to the top of it. False when it isn't on this mix. */
+	function recallSection(s: SavedSection): boolean {
 		// Sections are saved per song, but this mix may be shorter than the one
 		// the section was saved on
 		const fitted = fitLoop(s, player?.getDuration() ?? 0);
 		if (!fitted) {
 			sectionNotice = `"${s.label}" runs past the end of this mix.`;
-			return;
+			return false;
 		}
 		sectionNotice = '';
 		loop = fitted;
@@ -447,7 +470,48 @@
 		// Arming only jumps in from outside. Picking a section always starts it over.
 		player?.seekToLoopStart();
 		persist();
+		return true;
 	}
+
+	function drillSection(s: SavedSection, at: number) {
+		if (recallSection(s) && at !== speed) setSpeed(at);
+	}
+
+	/** Call the section being looped clean at this speed. False when there isn't one. */
+	export function markClean(): boolean {
+		if (!drill) {
+			sectionNotice = 'Loop a section first, then mark it clean.';
+			return false;
+		}
+		const now = Date.now();
+		clean = addClean(clean, drill, speed, now);
+		drilled = addStretch(drilled, drill, now);
+		const said = `${drill.label} is clean at ${Math.round(speed * 100)}%.`;
+		// The board shows it. With the board away (a chart's up), say so where it can be seen.
+		sectionNotice = boarded ? '' : said;
+		undoNotice = boarded ? said : '';
+		persist();
+		return true;
+	}
+
+	function takeOffClean() {
+		if (!drill) return;
+		clean = removeClean(clean, drill, speed);
+		undoNotice = `${drill.label} is no longer marked clean at ${Math.round(speed * 100)}%.`;
+		persist();
+	}
+
+	// Long enough round a loop to call it work, not a listen
+	const DRILLED_AFTER_MS = 10_000;
+	$effect(() => {
+		if (!playing || !drill) return;
+		const { start, end } = drill;
+		const timer = setTimeout(() => {
+			drilled = addStretch(drilled, { start, end }, Date.now());
+			persist();
+		}, DRILLED_AFTER_MS);
+		return () => clearTimeout(timer);
+	});
 
 	function deleteSection(id: string) {
 		changeSections(`delete ${labelOf(id)}`, tidySections(sections.filter((s) => s.id !== id)));
@@ -457,6 +521,13 @@
 		changeSections(
 			`rename ${labelOf(id)}`,
 			tidySections(sections.map((s) => (s.id === id ? { ...s, label } : s)))
+		);
+	}
+
+	function noteSection(id: string, note: string) {
+		changeSections(
+			`note on ${labelOf(id)}`,
+			sections.map((s) => (s.id === id ? { ...s, note: note || undefined } : s))
 		);
 	}
 
@@ -596,6 +667,9 @@
 				break;
 			case 'markSection':
 				markSection();
+				break;
+			case 'markClean':
+				markClean();
 				break;
 			case 'previousSection':
 				stepSection(-1);
@@ -792,6 +866,7 @@
 			undoable={history.undoable}
 			redoable={history.redoable}
 			currentSectionId={currentSection?.id ?? null}
+			showSections={!boarded}
 			disabled={!playerReady}
 			onvolumechange={setVolume}
 			onspeedchange={setSpeed}
@@ -802,6 +877,7 @@
 			onsavesection={saveSection}
 			onrecallsection={recallSection}
 			onrenamesection={renameSection}
+			onnotesection={noteSection}
 			ondeletesection={deleteSection}
 			onsectiontoloop={sectionToLoop}
 			onjoinsection={joinSection}
@@ -809,7 +885,7 @@
 			onredo={redoSections}
 		/>
 		<p role="status" class="sr-only">{undoNotice}</p>
-		{#if sectionNotice}
+		{#if sectionNotice && !boarded}
 			<p role="status" class="mt-2 text-sm text-surface-600 dark:text-surface-300">
 				{sectionNotice}
 			</p>
@@ -834,6 +910,38 @@
 		onboundarymove={dragBoundary}
 		onboundaryend={endDrag}
 	/>
+{/snippet}
+
+{#snippet boardBlock()}
+	{#if boarded && currentVariant?.signedUrl && !audioFailed}
+		<SectionBoard
+			{sections}
+			{clean}
+			{drilled}
+			{speed}
+			{loop}
+			{loopEnabled}
+			{loopFit}
+			current={currentSection}
+			undoable={history.undoable}
+			redoable={history.redoable}
+			notice={sectionNotice}
+			disabled={!playerReady}
+			onclean={markClean}
+			onunclean={takeOffClean}
+			ondrill={drillSection}
+			onrecall={recallSection}
+			onmark={markSection}
+			onsaveloop={saveSection}
+			onrename={renameSection}
+			onnote={noteSection}
+			ondelete={deleteSection}
+			onsettoloop={sectionToLoop}
+			onjoin={joinSection}
+			onundo={undoSections}
+			onredo={redoSections}
+		/>
+	{/if}
 {/snippet}
 
 {#snippet transportBlock()}
@@ -862,7 +970,7 @@
 {/snippet}
 
 {#if arrange}
-	{@render arrange(stripBlock, playerBlock, controlsBlock, transportBlock)}
+	{@render arrange(stripBlock, playerBlock, controlsBlock, transportBlock, boardBlock)}
 {:else}
 	<div class="mt-5">{@render stripBlock()}</div>
 	<div class="mt-6 space-y-3">

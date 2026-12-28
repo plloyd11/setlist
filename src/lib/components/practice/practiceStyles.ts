@@ -16,6 +16,13 @@ export const reading = 'font-display leading-none font-bold text-accent-600 dark
 export const fieldLabel = 'text-sm font-medium text-surface-700 dark:text-surface-300';
 export const field =
 	'focus-live block min-h-11 w-full rounded-lg border border-surface-300 bg-surface-50 px-3 text-sm text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-900 dark:text-surface-100 dark:placeholder-surface-300';
+/** The same field inside a row, where a full-height one would push the list apart */
+export const smallField =
+	'focus-live w-full rounded-lg border border-surface-300 bg-surface-50 px-3 py-1.5 text-sm text-surface-900 placeholder-surface-500 dark:border-surface-600 dark:bg-surface-900 dark:text-surface-100 dark:placeholder-surface-300';
+
+/** A verb in a row or a footer that shouldn't compete with what's in it */
+export const quietButton =
+	'focus-live min-h-9 rounded-lg px-2.5 text-sm font-medium text-surface-600 hover:bg-surface-100 hover:text-surface-800 disabled:opacity-50 dark:text-surface-300 dark:hover:bg-surface-700 dark:hover:text-surface-100';
 
 export const heroButton =
 	'focus-live rounded-lg bg-accent-hot px-6 py-3 font-display font-bold text-surface-950 shadow-glow-accent transition-[filter] duration-150 hover:brightness-105';

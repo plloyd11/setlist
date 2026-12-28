@@ -531,7 +531,7 @@
 			case ' ':
 			case 'Enter':
 				e.preventDefault();
-				playPause(e.shiftKey);
+				if (!e.repeat) playPause(e.shiftKey);
 				return;
 		}
 		if (next !== null) {

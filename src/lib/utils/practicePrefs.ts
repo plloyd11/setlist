@@ -10,6 +10,9 @@ export const PRE_ROLL_SECONDS = 2;
 export const MAX_SECTIONS = 40;
 export const MIN_LOOP_SECONDS = 0.5;
 const MAX_LABEL_LENGTH = 40;
+export const MAX_NOTE_LENGTH = 120;
+/** Far more than 40 sections at 7 speeds leave behind; a bound, not a target */
+const MAX_MARKS = 600;
 const MAX_SONGS = 100;
 
 export interface LoopRange {
@@ -19,6 +22,18 @@ export interface LoopRange {
 export interface SavedSection extends LoopRange {
 	id: string;
 	label: string;
+	/** What to remember while playing it */
+	note?: string;
+}
+
+/** A stretch of the song and when it was last played (see sectionProgress.ts) */
+export interface Stretch extends LoopRange {
+	/** Milliseconds, as Date.now() */
+	at: number;
+}
+/** A stretch the musician called clean, at one of SPEED_DETENTS */
+export interface CleanMark extends Stretch {
+	speed: number;
 }
 
 export interface PracticePrefs {
@@ -30,6 +45,9 @@ export interface PracticePrefs {
 	loop: LoopRange | null;
 	preRoll: boolean;
 	sections: SavedSection[];
+	clean: CleanMark[];
+	/** Stretches that have been looped for long enough to count */
+	drilled: Stretch[];
 	updatedAt: number;
 }
 
@@ -39,6 +57,8 @@ const DEFAULTS: PracticePrefs = {
 	loop: null,
 	preRoll: false,
 	sections: [],
+	clean: [],
+	drilled: [],
 	updatedAt: 0
 };
 
@@ -63,6 +83,24 @@ function sanitizeRange(value: unknown): LoopRange | null {
 	return { start, end };
 }
 
+function sanitizeStretches(value: unknown): Stretch[] {
+	if (!Array.isArray(value)) return [];
+	return value.slice(-MAX_MARKS).flatMap((raw) => {
+		const range = sanitizeRange(raw);
+		const at = (raw as Record<string, unknown> | null)?.at;
+		return range && typeof at === 'number' && Number.isFinite(at) ? [{ ...range, at }] : [];
+	});
+}
+
+function sanitizeClean(value: unknown): CleanMark[] {
+	if (!Array.isArray(value)) return [];
+	return value.slice(-MAX_MARKS).flatMap((raw) => {
+		const speed = (raw as Record<string, unknown> | null)?.speed;
+		if (!SPEED_DETENTS.some((detent) => detent === speed)) return [];
+		return sanitizeStretches([raw]).map((mark) => ({ ...mark, speed: speed as number }));
+	});
+}
+
 function sanitize(value: unknown): PracticePrefs {
 	if (!value || typeof value !== 'object') return { ...DEFAULTS };
 	const raw = value as Record<string, unknown>;
@@ -70,9 +108,14 @@ function sanitize(value: unknown): PracticePrefs {
 	if (Array.isArray(raw.sections)) {
 		for (const s of raw.sections) {
 			const range = sanitizeRange(s);
-			const { id, label } = (s ?? {}) as Record<string, unknown>;
+			const { id, label, note } = (s ?? {}) as Record<string, unknown>;
 			if (!range || typeof id !== 'string' || typeof label !== 'string') continue;
-			sections.push({ ...range, id, label: label.slice(0, MAX_LABEL_LENGTH) });
+			sections.push({
+				...range,
+				id,
+				label: label.slice(0, MAX_LABEL_LENGTH),
+				...(typeof note === 'string' && note ? { note: note.slice(0, MAX_NOTE_LENGTH) } : {})
+			});
 			if (sections.length >= MAX_SECTIONS) break;
 		}
 	}
@@ -83,6 +126,8 @@ function sanitize(value: unknown): PracticePrefs {
 		loop: sanitizeRange(raw.loop),
 		preRoll: raw.preRoll === true,
 		sections,
+		clean: sanitizeClean(raw.clean),
+		drilled: sanitizeStretches(raw.drilled),
 		updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0
 	};
 }

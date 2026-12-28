@@ -30,6 +30,21 @@ export interface Release {
 
 export const RELEASES: Release[] = [
 	{
+		version: '2.11.0',
+		date: '2026-12-28',
+		title: 'Know which sections need work',
+		summary:
+			'Once a song is mapped, the space under the big waveform shows how fast you can play each section, and what to remember when you get there. And Space finally does one thing.',
+		new: [
+			"A board of your sections under Practice's big waveform. Each one has a row of speeds: press a speed and that section loops at it.",
+			"Clean marks a speed you've got down, with the button, the C key or a footswitch. The short rows are what's left to work on, and you can see when you last looped each section.",
+			'Notes on sections. Write "pickup on the and of 4" on one and it shows large while that section plays, so you can read it with a guitar on.'
+		],
+		fixed: [
+			'Space always starts and stops the song in Practice. It used to press whatever you clicked last, so it could turn on Loop or Pre-roll instead.'
+		]
+	},
+	{
 		version: '2.10.0',
 		date: '2026-12-27',
 		title: 'Sections you can fix',
